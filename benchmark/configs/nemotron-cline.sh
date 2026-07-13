@@ -11,6 +11,7 @@ set -euo pipefail
 export HARNESS="cline"
 export MODEL="nvidia/nemotron-3-ultra-550b-a55b"
 export PROVIDER="openrouter"    # informational: which API this model is billed/routed through
+export EFFORT="high"        # reasoning effort: low|medium|high|xhigh|max (pi/cline -> --thinking)
 export MAX_TOKENS=100000       # output-token budget
 export MAX_SECONDS=600         # 10 minutes
 export SANDBOX="host"           # cline CLI is not yet baked into the benchmark image

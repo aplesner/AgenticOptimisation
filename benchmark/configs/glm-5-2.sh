@@ -8,6 +8,7 @@ set -euo pipefail
 export HARNESS="pi"
 export MODEL="z-ai/glm-5.2"
 export PROVIDER="openrouter"    # informational: which API this model is billed/routed through
+export EFFORT="high"        # reasoning effort: low|medium|high|xhigh|max (pi/cline -> --thinking)
 export MAX_TOKENS=100000       # output-token budget
 export MAX_SECONDS=600         # 10 minutes
 export SANDBOX="host"           # pi CLI is not yet baked into the benchmark image
