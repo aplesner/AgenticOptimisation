@@ -595,16 +595,6 @@ def main():
     }
     start = time.monotonic()
 
-    # cline reuses a persistent global hub daemon across runs, which bleeds
-    # state (stale sessions -> no-op runs) and pollutes per-event timestamps.
-    # Stop any existing hub so this run starts fresh.
-    if args.harness == "cline":
-        try:
-            subprocess.run(["cline", "hub", "stop"], timeout=15,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
-
     stderr_log = open(os.path.join(args.workdir, "agent_stderr.log"), "w")
     proc = subprocess.Popen(cmd, cwd=args.workdir,
                             stdout=subprocess.PIPE,
