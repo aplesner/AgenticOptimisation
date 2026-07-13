@@ -123,11 +123,13 @@ def build_cmd(harness, prompt, args):
 
     if harness == "pi":
         # pi does file ops in the process cwd (main() runs the subprocess
-        # with cwd=args.workdir), so no workdir flag is needed. Auth is
-        # picked up from OPENROUTER_API_KEY in the environment automatically
-        # — never put the key on the command line.
+        # with cwd=args.workdir), so no workdir flag is needed. The provider
+        # is the PROVIDER knob (default openrouter); pi picks up the matching
+        # key from the environment automatically (OPENROUTER_API_KEY for
+        # openrouter, ANTHROPIC_API_KEY for anthropic, etc.) — never put the
+        # key on the command line.
         cmd = ["pi", "-p", "--mode", "json", "--no-session",
-               "--provider", "openrouter"]
+               "--provider", getattr(args, "provider", None) or "openrouter"]
         if args.model:
             cmd += ["--model", args.model]
         if args.effort:
