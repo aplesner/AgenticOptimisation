@@ -332,6 +332,15 @@ def _parse_event_codex(evt, etype, stats, emit, args):
             stats["output_tokens_live_estimate"] += int(delta)
             stats["_codex_last_usage"] = out_tok
             stats["_codex_saw_usage"] = True
+        # True reasoning effort (best-effort): OpenAI Responses usage reports
+        # reasoning tokens as a cumulative counter, so keep the max seen.
+        if usage:
+            rt = usage.get("reasoning_output_tokens")
+            if rt is None:
+                det = usage.get("output_tokens_details")
+                rt = det.get("reasoning_tokens") if isinstance(det, dict) else None
+            if isinstance(rt, (int, float)):
+                stats["reasoning_tokens"] = max(stats.get("reasoning_tokens") or 0, int(rt))
     except Exception:
         pass
 
@@ -399,6 +408,12 @@ def _parse_event_pi(evt, etype, stats, emit, args):
                 stats.get("cache_creation_input_tokens", 0) + (usage.get("cacheWrite") or 0))
             stats["total_cost_usd"] = (stats.get("total_cost_usd") or 0) + cost
             stats["tokens_source"] = "pi_json"
+
+            # True reasoning effort: pi reports thinking tokens separately in
+            # usage.reasoning (part of output). Sum across messages.
+            r = usage.get("reasoning")
+            if isinstance(r, (int, float)):
+                stats["reasoning_tokens"] = (stats.get("reasoning_tokens") or 0) + int(r)
 
             stats["output_tokens_live_estimate"] += out
             stats["assistant_messages"] += 1
@@ -569,9 +584,11 @@ def main():
         "reasoning_seconds": 0.0,
         "tool_seconds": 0.0,
         "reasoning_fraction": None,
-        # Anthropic's usage object folds thinking tokens into output_tokens, so we
-        # cannot split them out; reasoning_seconds is the time-based proxy while
-        # total_cost_usd / output_tokens are the cost-grounded ground truth.
+        # "True effort": reasoning/thinking tokens the model actually produced.
+        # Availability is per-harness: pi reports it (usage.reasoning); codex
+        # (OpenAI Responses) exposes it best-effort; claude-code folds thinking
+        # into output_tokens (not separable); cline does not report it (use the
+        # time-based reasoning_seconds proxy there). None until a value is seen.
         "reasoning_tokens": None,
         "assistant_messages": 0,
         "stop_reason": "completed",
