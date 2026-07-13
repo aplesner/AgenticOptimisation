@@ -1,0 +1,31 @@
+{
+  "run": "sonnet-4-6-100k",
+  "timestamp": "2026-07-11T18:57:42+0900",
+  "python": "3.12.12",
+  "platform": "macOS-26.5.2-arm64-arm-64bit",
+  "correct": false,
+  "score_geomean_speedup": null,
+  "agent": {
+    "model": "claude-sonnet-4-6",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 286,
+    "input_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "total_cost_usd": null,
+    "tokens_source": "live_sum_fallback",
+    "output_tokens_live_estimate": 286,
+    "reasoning_seconds": 6.7,
+    "tool_seconds": 0.4,
+    "reasoning_fraction": 0.944,
+    "reasoning_tokens": null,
+    "assistant_messages": 10,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 5,
+    "wall_seconds": 600.5,
+    "exit_code": 143
+  },
+  "error": "FileNotFoundError: /Users/andreas.plesner/code/AgenticOptimisation/benchmark/runs/sonnet-4-6-100k/workspace/solution.py does not exist \u2014 the agent produced no solution.py",
+  "traceback": "Traceback (most recent call last):\n  File \"/Users/andreas.plesner/code/AgenticOptimisation/benchmark/verifier/verify.py\", line 470, in main\n    raise FileNotFoundError(f\"{args.solution} does not exist \u2014 \"\nFileNotFoundError: /Users/andreas.plesner/code/AgenticOptimisation/benchmark/runs/sonnet-4-6-100k/workspace/solution.py does not exist \u2014 the agent produced no solution.py\n"
+}
