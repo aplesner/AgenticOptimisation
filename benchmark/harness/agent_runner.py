@@ -24,6 +24,7 @@ used, wall time, and stop reason.
 """
 
 import argparse
+import datetime
 import json
 import os
 import signal
@@ -207,6 +208,24 @@ def event_phase(harness, etype, evt):
         return "reasoning"
     if any(k in et for k in ("command", "exec", "file", "patch", "tool")):
         return "tool"
+    return None
+
+
+def _event_epoch(harness, evt):
+    """Return the event's own wall-clock timestamp (epoch seconds) if it
+    carries one, else None. cline stamps every event with an ISO-8601 'ts';
+    using that instead of our read clock makes gap accounting robust to cline
+    batching/buffering its JSONL through its hub daemon (which otherwise
+    collapses read-clock gaps to ~0 and zeroes out the reasoning/tool split).
+    """
+    if harness == "cline":
+        ts = evt.get("ts")
+        if isinstance(ts, str):
+            try:
+                return datetime.datetime.fromisoformat(
+                    ts.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return None
     return None
 
 
@@ -531,7 +550,10 @@ def main():
     stats = {
         "harness": args.harness,
         "model": args.model or "default",
-        "reasoning_effort": args.effort or "model-default (high)",
+        "reasoning_effort": (
+            args.effort if args.effort
+            else "model-default (high)" if args.harness == "claude-code"
+            else "provider-default"),
         "budget_output_tokens": args.max_output_tokens,
         "budget_seconds": args.max_seconds,
         # Authoritative token/cost fields (populated from the final result event).
@@ -659,9 +681,17 @@ def main():
         if not args.quiet:
             print(stamp(), *parts, flush=True)
 
-    # Track the gap between successive events and attribute it to model reasoning
-    # or tool execution, per event_phase() (harness-specific event-type mapping).
+    # Gap accounting: attribute the wall-time between events to model reasoning
+    # vs tool execution. Most harnesses use our own read clock and attribute
+    # each gap to the CURRENT event's phase (the work that produced it). cline
+    # is special on two counts — it can batch-emit its JSONL (read-clock gaps
+    # collapse to ~0), and it has no distinct tool-result event — so we use
+    # cline's own per-event 'ts' and attribute each gap to the PREVIOUS event's
+    # phase (the activity running DURING the gap, e.g. a tool executing after a
+    # content_end/tool event, before the next content_start).
     last_event_time = time.monotonic()
+    last_epoch = None
+    prev_phase = None
 
     try:
         for line in proc.stdout:
@@ -673,15 +703,29 @@ def main():
             except json.JSONDecodeError:
                 continue
             etype = evt.get("type")
-
-            now = time.monotonic()
-            gap = now - last_event_time
-            last_event_time = now
             phase = event_phase(args.harness, etype, evt)
-            if phase == "reasoning":
-                stats["reasoning_seconds"] += gap
-            elif phase == "tool":
-                stats["tool_seconds"] += gap
+
+            if args.harness == "cline":
+                ep = _event_epoch("cline", evt)
+                if ep is not None:
+                    if last_epoch is not None and prev_phase is not None:
+                        gap = ep - last_epoch
+                        if gap > 0:
+                            if prev_phase == "reasoning":
+                                stats["reasoning_seconds"] += gap
+                            elif prev_phase == "tool":
+                                stats["tool_seconds"] += gap
+                    last_epoch = ep
+                if phase is not None:
+                    prev_phase = phase
+            else:
+                now = time.monotonic()
+                gap = now - last_event_time
+                last_event_time = now
+                if phase == "reasoning":
+                    stats["reasoning_seconds"] += gap
+                elif phase == "tool":
+                    stats["tool_seconds"] += gap
             # Events that don't map to either phase still advance the clock
             # but the gap isn't attributed anywhere.
 
