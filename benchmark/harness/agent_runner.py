@@ -13,7 +13,10 @@ sums output tokens across assistant messages as they stream by, and kills the
 process group the moment either budget is exceeded. For codex: spawns
 ``codex exec --json`` and parses its JSONL defensively (schema varies by
 version); the wall-clock budget is the authoritative kill for codex since
-token accounting there is best-effort only.
+token accounting there is best-effort only. For pi: spawns ``pi -p --mode
+json`` and sums the authoritative per-message usage off each assistant
+``message_end`` event. For cline: spawns ``cline --json`` and takes the
+final ``run_result`` event's ``aggregateUsage`` as authoritative.
 
 Whatever the agent has written to the workspace by the time it's killed (or
 finishes) is what gets verified. Writes an ``agent_stats.json`` with tokens
@@ -29,7 +32,7 @@ import sys
 import threading
 import time
 
-HARNESSES = ["claude-code", "codex", "zcode", "pi", "cline"]
+HARNESSES = ["claude-code", "codex", "pi", "cline"]
 
 
 def _clip(text, limit):
@@ -107,26 +110,71 @@ def build_cmd(harness, prompt, args):
                 os.path.join(args.workdir, "codex_last.txt")]
         return cmd
 
-    if harness in ("zcode", "pi", "cline"):
-        raise RuntimeError(
-            f"harness '{harness}' is not wired yet: install its CLI and "
-            f"implement build_cmd/parse in agent_runner.py")
+    if harness == "pi":
+        # pi does file ops in the process cwd (main() runs the subprocess
+        # with cwd=args.workdir), so no workdir flag is needed. Auth is
+        # picked up from OPENROUTER_API_KEY in the environment automatically
+        # — never put the key on the command line.
+        cmd = ["pi", "-p", "--mode", "json", "--no-session",
+               "--provider", "openrouter"]
+        if args.model:
+            cmd += ["--model", args.model]
+        if args.effort:
+            cmd += ["--thinking", args.effort]
+        cmd += [prompt]
+        return cmd
+
+    if harness == "cline":
+        cmd = ["cline", prompt, "--json", "--auto-approve", "true",
+               "-c", args.workdir,
+               "--data-dir", os.path.join(args.workdir, ".cline_data"),
+               "-P", "openrouter"]
+        if args.model:
+            cmd += ["-m", args.model]
+        api_key = os.environ.get("OPENROUTER_API_KEY")
+        if api_key:
+            cmd += ["-k", api_key]
+        if args.effort:
+            # cline's --thinking levels don't line up 1:1 with ours; map the
+            # two that differ and pass everything else through as-is.
+            thinking_map = {"max": "xhigh", "minimal": "low"}
+            cmd += ["--thinking", thinking_map.get(args.effort, args.effort)]
+        # -t makes cline self-time-out at the budget and still emit its
+        # final run_result event (authoritative usage) instead of just
+        # getting SIGKILLed by our own timer.
+        cmd += ["-t", str(args.max_seconds)]
+        return cmd
 
     raise RuntimeError(f"unknown harness '{harness}'")
 
 
-def _codex_type_string(evt):
-    """codex events sometimes carry their real subtype nested under
-    ``item``/``turn`` (e.g. {"type": "item.completed", "item": {"type":
-    "agent_message", ...}}) rather than at the top level. Combine both so
-    substring classification below sees whichever is populated.
+def _flatten_type_string(evt):
+    """Best-effort flattening of an event's real type/subtype for substring
+    classification. Different JSONL harnesses nest the meaningful subtype
+    under different keys — codex: {"type": "item.completed", "item": {"type":
+    "agent_message", ...}}; cline: {"type": "agent_event", "event": {"type":
+    "content_end", "contentType": "text"}}; pi: {"type": "message_update",
+    "assistantMessageEvent": {"type": "thinking_start"}, "message": {"role":
+    ..., "content": [{"type": "tool_use"}, ...]}} — so combine all of them
+    into one lowercase string callers can classify with simple substring
+    checks regardless of harness.
     """
     etype = evt.get("type") or ""
     nested = ""
-    for key in ("item", "turn"):
+    for key in ("item", "turn", "event"):
         sub = evt.get(key)
         if isinstance(sub, dict):
             nested += " " + str(sub.get("type") or "")
+            nested += " " + str(sub.get("contentType") or "")
+    ame = evt.get("assistantMessageEvent")
+    if isinstance(ame, dict):
+        nested += " " + str(ame.get("type") or "")
+    msg = evt.get("message")
+    if isinstance(msg, dict):
+        nested += " " + str(msg.get("role") or "")
+        for block in msg.get("content") or []:
+            if isinstance(block, dict):
+                nested += " " + str(block.get("type") or "")
     return (etype + nested).lower()
 
 
@@ -142,10 +190,10 @@ def event_phase(harness, etype, evt):
         if etype == "user":
             return "tool"
         return None
-    # codex (and any other JSONL harness): event/item-type naming isn't
-    # guaranteed across versions, so classify generically by substring.
-    et = _codex_type_string(evt)
-    if any(k in et for k in ("agent_message", "message", "reasoning", "thinking")):
+    # codex/pi/cline (and any other JSONL harness): event/item-type naming
+    # isn't guaranteed across versions, so classify generically by substring.
+    et = _flatten_type_string(evt)
+    if any(k in et for k in ("agent_message", "message", "reasoning", "thinking", "text")):
         return "reasoning"
     if any(k in et for k in ("command", "exec", "file", "patch", "tool")):
         return "tool"
@@ -240,7 +288,7 @@ def _parse_event_codex(evt, etype, stats, emit, args):
     the wall-clock budget kill (enforced generically in main()) is what's
     actually authoritative for codex, not this parser.
     """
-    et = _codex_type_string(evt)
+    et = _flatten_type_string(evt)
 
     # --- token accounting ---------------------------------------------------
     try:
@@ -282,6 +330,139 @@ def _parse_event_codex(evt, etype, stats, emit, args):
     return stats["output_tokens_live_estimate"] >= args.max_output_tokens
 
 
+def _parse_event_pi(evt, etype, stats, emit, args):
+    """Parse one JSONL event from `pi -p --mode json`.
+
+    Authoritative usage lives on assistant ``message_end`` events at
+    ``message.usage`` — each one reports that message's own usage (not a
+    cumulative running total), so we sum output/input/cache/cost across all
+    of them as they arrive. Mid-stream ``message_update`` events always carry
+    usage=0 and must not be counted. Display is deliberately minimal: pi
+    streams a full partial message on every thinking/text delta, which is
+    very noisy, so we only emit once per thinking block (on ``*_start``) and
+    once per assistant message (on ``message_end``), not on every delta.
+    """
+    if etype == "message_update":
+        ame = evt.get("assistantMessageEvent") or {}
+        ame_type = str(ame.get("type") or "")
+        if "tool" in ame_type and ame_type.endswith("_start"):
+            stats["tool_calls"] += 1
+            emit("🔧", _clip(ame_type, args.max_chars))
+        elif ame_type == "thinking_start" and args.show_thinking:
+            emit("🤔", "(thinking)")
+        return stats["output_tokens_live_estimate"] >= args.max_output_tokens
+
+    if etype == "message_end":
+        msg = evt.get("message") or {}
+        if msg.get("role") == "assistant":
+            usage = msg.get("usage") or {}
+            out = usage.get("output") or 0
+            inp = usage.get("input") or 0
+            cost = (usage.get("cost") or {}).get("total") or 0
+
+            # Authoritative totals: sum per-message usage across all
+            # assistant message_end events seen so far.
+            stats["output_tokens"] = stats.get("output_tokens", 0) + out
+            stats["input_tokens"] = stats.get("input_tokens", 0) + inp
+            stats["cache_read_input_tokens"] = (
+                stats.get("cache_read_input_tokens", 0) + (usage.get("cacheRead") or 0))
+            stats["cache_creation_input_tokens"] = (
+                stats.get("cache_creation_input_tokens", 0) + (usage.get("cacheWrite") or 0))
+            stats["total_cost_usd"] = (stats.get("total_cost_usd") or 0) + cost
+            stats["tokens_source"] = "pi_json"
+
+            stats["output_tokens_live_estimate"] += out
+            stats["assistant_messages"] += 1
+
+            texts = [b.get("text", "") for b in msg.get("content") or []
+                     if isinstance(b, dict) and b.get("type") == "text"]
+            preview = " ".join(t for t in texts if t and t.strip())
+            if preview:
+                emit("💬", _clip(preview, args.max_chars))
+
+    return stats["output_tokens_live_estimate"] >= args.max_output_tokens
+
+
+def _parse_event_cline(evt, etype, stats, emit, args):
+    """Parse one JSONL event from `cline --json`.
+
+    Authoritative totals come from the final ``run_result`` event's
+    ``aggregateUsage`` (falling back to its ``usage``, then to
+    ``agent_event``/``done``'s ``usage``). ``agent_event``/``usage`` carries
+    a cumulative running ``outputTokens`` count, used only as the live
+    budget signal until ``run_result`` arrives. Display is non-spammy:
+    ``content_start`` streams token-by-token, so we only preview text on
+    ``content_end``/``done``, not on every delta.
+    """
+    def _apply_usage(usage, source):
+        out = usage.get("outputTokens")
+        if out is None:
+            return
+        stats["output_tokens"] = out
+        stats["tokens_source"] = source
+        stats["input_tokens"] = usage.get("inputTokens", 0)
+        stats["cache_read_input_tokens"] = usage.get("cacheReadTokens", 0)
+        stats["cache_creation_input_tokens"] = usage.get("cacheWriteTokens", 0)
+        stats["total_cost_usd"] = usage.get("totalCost")
+        stats["output_tokens_live_estimate"] = max(
+            stats["output_tokens_live_estimate"], out)
+
+    if etype == "run_result":
+        usage = evt.get("aggregateUsage") or evt.get("usage") or {}
+        _apply_usage(usage, "cline_json")
+        text = evt.get("text")
+        if text and str(text).strip():
+            emit("💬", _clip(text, args.max_chars))
+        return False
+
+    if etype != "agent_event":
+        return False
+
+    ev = evt.get("event") or {}
+    et = ev.get("type")
+    ctype = str(ev.get("contentType") or "")
+
+    if et == "usage":
+        out = ev.get("outputTokens")
+        if isinstance(out, (int, float)):
+            stats["output_tokens_live_estimate"] = max(
+                stats["output_tokens_live_estimate"], out)
+        return stats["output_tokens_live_estimate"] >= args.max_output_tokens
+
+    if et == "done":
+        usage = ev.get("usage") or {}
+        # run_result (parsed above, if it arrives) is preferred, but a killed
+        # or otherwise result-less run should still get done's usage.
+        if stats["tokens_source"] is None:
+            _apply_usage(usage, "cline_json")
+        text = ev.get("text")
+        if text and str(text).strip():
+            emit("💬", _clip(text, args.max_chars))
+        return stats["output_tokens_live_estimate"] >= args.max_output_tokens
+
+    if et == "content_end":
+        if "tool" in ctype.lower():
+            stats["tool_calls"] += 1
+            emit("🔧", _clip(ev.get("accumulated") or ev.get("text") or ctype,
+                              args.max_chars))
+        elif ctype == "text":
+            text = ev.get("text") or ev.get("accumulated") or ""
+            if text.strip():
+                emit("💬", _clip(text, args.max_chars))
+        elif ctype == "reasoning" and args.show_thinking:
+            text = ev.get("reasoning") or ""
+            if text.strip():
+                emit("🤔", "(thinking)", _clip(text, args.max_chars))
+        return False
+
+    if isinstance(et, str) and "tool" in et.lower():
+        stats["tool_calls"] += 1
+        emit("🔧", _clip(et, args.max_chars))
+        return False
+
+    return False
+
+
 def parse_event(harness, evt, etype, stats, emit, args):
     """Update stats and print a display line for one JSONL event. Returns
     True once the live output-token estimate has hit the budget (the caller
@@ -291,7 +472,10 @@ def parse_event(harness, evt, etype, stats, emit, args):
         return _parse_event_claude_code(evt, etype, stats, emit, args)
     if harness == "codex":
         return _parse_event_codex(evt, etype, stats, emit, args)
-    # zcode/pi/cline: build_cmd() raises before we ever get here.
+    if harness == "pi":
+        return _parse_event_pi(evt, etype, stats, emit, args)
+    if harness == "cline":
+        return _parse_event_cline(evt, etype, stats, emit, args)
     return False
 
 
@@ -359,22 +543,55 @@ def main():
                             stderr=stderr_log,
                             text=True, start_new_session=True)
 
+    def _teardown_detached():
+        # Some harnesses delegate work to a detached helper that escapes the
+        # process group. cline hands the task to a background "hub daemon"
+        # (`--cline-hub-daemon`) which killpg cannot reach and which keeps our
+        # stdout pipe open — so stop it explicitly, or the run never ends.
+        if args.harness != "cline":
+            return
+        dd = os.path.join(args.workdir, ".cline_data")
+        try:
+            subprocess.run(["cline", "hub", "stop"], timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        for pat in ("cline-hub-daemon", dd):
+            try:
+                subprocess.run(["pkill", "-f", pat],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+
     def kill(reason):
         if stats["stop_reason"] == "completed":
             stats["stop_reason"] = reason
         try:
             pgid = os.getpgid(proc.pid)
         except OSError:
-            return
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(pgid, sig)
-            except OSError:
-                return
-            for _ in range(50):  # up to ~5s for graceful exit before escalating
-                if proc.poll() is not None:
-                    return
-                time.sleep(0.1)
+            pgid = None  # launcher already exited (e.g. delegated to a daemon)
+        if pgid is not None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(pgid, sig)
+                except OSError:
+                    break
+                exited = False
+                for _ in range(50):  # up to ~5s for graceful exit before escalating
+                    if proc.poll() is not None:
+                        exited = True
+                        break
+                    time.sleep(0.1)
+                if exited:
+                    break
+        # Kill detached helpers killpg can't reach (cline hub daemon), then
+        # close stdout so the main read loop can't block on a pipe a detached
+        # child is still holding open.
+        _teardown_detached()
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
 
     timer = threading.Timer(args.max_seconds, kill, args=("time_budget_exceeded",))
     timer.daemon = True
@@ -426,6 +643,12 @@ def main():
                 break
 
         proc.wait(timeout=60)
+    except ValueError:
+        # kill() closed stdout from the timer thread to unblock this loop.
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            pass
     except subprocess.TimeoutExpired:
         kill("hang_after_close")
     finally:

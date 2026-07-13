@@ -96,14 +96,13 @@ a **model** — they're independent knobs. Supported harnesses today:
 |---------|----------|-----------------|------|--------|
 | `claude-code` (default) | anthropic | claude-sonnet-5, claude-sonnet-4-6, claude-haiku-4-5 | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | fully supported |
 | `codex` | openai | gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol | `OPENAI_API_KEY` | fully supported |
-| `zcode` | zhipu | z-ai/glm-5.2 | `ZHIPUAI_API_KEY` | scaffold (CLI not wired yet) |
-| `pi` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it | `OPENROUTER_API_KEY` | scaffold (CLI not wired yet) |
-| `cline` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it | `OPENROUTER_API_KEY` | scaffold (CLI not wired yet) |
+| `pi` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it, z-ai/glm-5.2 | `OPENROUTER_API_KEY` | fully supported |
+| `cline` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it | `OPENROUTER_API_KEY` | fully supported |
 
-Scaffolded harnesses raise a clear error at the agent step until their CLI is
-installed and wired into `agent_runner.py`. `claude-code` and `codex` are
-baked into the benchmark image; other harnesses need `SANDBOX=host` (agent
-runs directly on the host, outside the container) until they're added.
+`claude-code` and `codex` are baked into the benchmark image; `pi` and
+`cline` run with `SANDBOX=host` (agent runs directly on the host, outside the
+container) since both CLIs are installed on the host machine (via Homebrew)
+and not yet baked into the image.
 
 ### Config files
 
@@ -111,7 +110,7 @@ Rather than remembering env vars, use a config file — a small shell script tha
 `export`s the knobs (`HARNESS`, `MODEL`, `PROVIDER`, ...) and execs
 `run_agent.sh`. Ready-made ones live in `benchmark/configs/` (see
 [configs/README.md](configs/README.md) for the full knob reference and the
-complete config list, including the OpenAI/OpenRouter/Zhipu scaffolds):
+complete config list, including the OpenAI and OpenRouter configs):
 
 ```sh
 ./benchmark/configs/sonnet-5.sh                 # Sonnet 5,   100k tokens, 600 s

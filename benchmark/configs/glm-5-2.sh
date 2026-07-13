@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
-# Config: GLM-5.2 via zcode harness, 100k output tokens, 10 minute wall-clock budget.
-# Harness: zcode | Provider: zhipu | Auth: ZHIPUAI_API_KEY
-#
-# SCAFFOLD: the zcode CLI is not installed or wired in agent_runner.py yet;
-# this run will fail at the agent step until that is done.
+# Config: GLM-5.2 via pi harness (OpenRouter), 100k output tokens, 10 minute wall-clock budget.
+# Harness: pi | Provider: openrouter | Auth: OPENROUTER_API_KEY
 #
 # Usage:  ./benchmark/configs/glm-5-2.sh [run-name]
 set -euo pipefail
 
-export HARNESS="zcode"
+export HARNESS="pi"
 export MODEL="z-ai/glm-5.2"
-export PROVIDER="zhipu"         # informational: which API this model is billed/routed through
+export PROVIDER="openrouter"    # informational: which API this model is billed/routed through
 export MAX_TOKENS=100000       # output-token budget
 export MAX_SECONDS=600         # 10 minutes
-export SANDBOX="host"           # zcode CLI is not yet baked into the benchmark image
+export SANDBOX="host"           # pi CLI is not yet baked into the benchmark image
 
 # Other knobs (uncomment to change): MEMORY, CPUS, ENGINE, IMG
 # export MEMORY=8g

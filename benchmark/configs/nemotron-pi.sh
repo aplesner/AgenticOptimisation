@@ -2,8 +2,8 @@
 # Config: Nemotron 3 Ultra 550B A55B via pi harness (OpenRouter), 100k output tokens, 10 minute wall-clock budget.
 # Harness: pi | Provider: openrouter | Auth: OPENROUTER_API_KEY
 #
-# SCAFFOLD: the pi CLI is not installed or wired in agent_runner.py yet;
-# this run will fail at the agent step until that is done.
+# Fully supported: the pi CLI is installed on the host and wired into
+# agent_runner.py.
 #
 # Usage:  ./benchmark/configs/nemotron-pi.sh [run-name]
 set -euo pipefail

@@ -39,17 +39,15 @@ RUN curl -fsSL https://claude.ai/install.sh | bash
 # it's listed explicitly here for clarity/robustness across base image changes.
 ENV PATH="/home/agent/.local/bin:/usr/local/bin:${PATH}"
 
-# --- Not-yet-wired harnesses: placeholders only, install commands unknown. ---
-# TODO(zcode): add root-level install for the `zcode` harness here, before
-#   USER agent, once its install method is known.
-# RUN <zcode install command>
-#
+# --- pi / cline harnesses currently run in SANDBOX=host: both CLIs are ---
+# --- installed on the host machine (via Homebrew), not baked into this  ---
+# --- image yet. ---
 # TODO(pi): add root-level install for the `pi` harness here, before
-#   USER agent, once its install method is known.
+#   USER agent, once we want it running in-container instead of on the host.
 # RUN <pi install command>
 #
-# TODO(cline): Cline is normally a VS Code extension; figure out whether a
-#   headless/CLI mode exists before wiring it in here.
+# TODO(cline): add root-level install for the `cline` harness here, before
+#   USER agent, once we want it running in-container instead of on the host.
 # RUN <cline install command>
 # --- end placeholders ---
 
@@ -57,6 +55,5 @@ ENV PATH="/home/agent/.local/bin:/usr/local/bin:${PATH}"
 # time via -e, e.g.:
 #   -e ANTHROPIC_API_KEY=... -e CLAUDE_CODE_OAUTH_TOKEN=...
 #   -e OPENAI_API_KEY=...    -e OPENROUTER_API_KEY=...
-#   -e ZHIPUAI_API_KEY=...
 
 WORKDIR /workspace

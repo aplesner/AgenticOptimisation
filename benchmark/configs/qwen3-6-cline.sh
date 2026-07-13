@@ -2,8 +2,8 @@
 # Config: Qwen3.6 35B A3B via cline harness (OpenRouter), 100k output tokens, 10 minute wall-clock budget.
 # Harness: cline | Provider: openrouter | Auth: OPENROUTER_API_KEY
 #
-# SCAFFOLD: the cline CLI is not installed or wired in agent_runner.py yet;
-# this run will fail at the agent step until that is done.
+# Fully supported: the cline CLI is installed on the host and wired into
+# agent_runner.py.
 #
 # Usage:  ./benchmark/configs/qwen3-6-cline.sh [run-name]
 set -euo pipefail

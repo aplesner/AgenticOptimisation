@@ -33,13 +33,13 @@ machine). The full flow is split in three steps:
 | variable | default | meaning |
 |----------|---------|---------|
 | `RUN_NAME` | (required) | leaderboard/run label; also `runs/<name>/` and `results/<name>.json` |
-| `HARNESS` | `claude-code` | which agent CLI to run: `claude-code`\|`codex`\|`zcode`\|`pi`\|`cline` |
+| `HARNESS` | `claude-code` | which agent CLI to run: `claude-code`\|`codex`\|`pi`\|`cline` |
 | `MODEL` | Claude Code default | model id passed to the harness CLI |
-| `PROVIDER` | (informational) | which API the model is billed/routed through: `anthropic`\|`openai`\|`openrouter`\|`zhipu` — not read by the harness, documents which auth env var is needed |
+| `PROVIDER` | (informational) | which API the model is billed/routed through: `anthropic`\|`openai`\|`openrouter` — not read by the harness, documents which auth env var is needed |
 | `EFFORT` | model default (`high` for Sonnet 5 / 4.6) | reasoning effort passed to `claude --effort` (claude-code only): `low`\|`medium`\|`high`\|`xhigh`\|`max`; ignored by other harnesses |
 | `MAX_TOKENS` | `1000000` | output-token budget; agent is killed when exceeded |
 | `MAX_SECONDS` | `1800` | wall-clock budget in seconds |
-| `SANDBOX` | `container` | where the agent runs: `container` (baked into the benchmark image) or `host` (CLI not yet in the image) |
+| `SANDBOX` | `container` | where the agent runs: `container` (baked into the benchmark image) or `host` (CLI installed on the host instead, e.g. `pi`/`cline`) |
 | `MEMORY` | `8g` | container memory limit (RAM = swap, so no swapping) |
 | `CPUS` | `4` | container CPU limit |
 | `ENGINE` | `podman` | container engine (`docker` also works) |
@@ -53,7 +53,6 @@ a config file:
 | anthropic | `ANTHROPIC_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN`) |
 | openai | `OPENAI_API_KEY` |
 | openrouter | `OPENROUTER_API_KEY` |
-| zhipu | `ZHIPUAI_API_KEY` |
 
 Precedence: positional args to `run_agent.sh` > values a config file exports >
 whatever is already in your environment > the defaults above.
@@ -71,14 +70,14 @@ To change a limit, edit the config's `export` lines (or override inline, e.g.
 | `gpt-5-6-terra.sh` | codex | gpt-5.6-terra | openai | supported |
 | `gpt-5-6-luna.sh` | codex | gpt-5.6-luna | openai | supported |
 | `gpt-5-6-sol.sh` | codex | gpt-5.6-sol | openai | supported |
-| `glm-5-2.sh` | zcode | z-ai/glm-5.2 | zhipu | scaffold (zcode CLI not yet wired) |
-| `qwen3-6-pi.sh` | pi | qwen/qwen3.6-35b-a3b | openrouter | scaffold (pi CLI not yet wired) |
-| `qwen3-6-cline.sh` | cline | qwen/qwen3.6-35b-a3b | openrouter | scaffold (cline CLI not yet wired) |
-| `nemotron-pi.sh` | pi | nvidia/nemotron-3-ultra-550b-a55b | openrouter | scaffold (pi CLI not yet wired) |
-| `nemotron-cline.sh` | cline | nvidia/nemotron-3-ultra-550b-a55b | openrouter | scaffold (cline CLI not yet wired) |
-| `gemma-pi.sh` | pi | google/gemma-4-31b-it | openrouter | scaffold (pi CLI not yet wired) |
-| `gemma-cline.sh` | cline | google/gemma-4-31b-it | openrouter | scaffold (cline CLI not yet wired) |
+| `glm-5-2.sh` | pi | z-ai/glm-5.2 | openrouter | supported |
+| `qwen3-6-pi.sh` | pi | qwen/qwen3.6-35b-a3b | openrouter | supported |
+| `qwen3-6-cline.sh` | cline | qwen/qwen3.6-35b-a3b | openrouter | supported |
+| `nemotron-pi.sh` | pi | nvidia/nemotron-3-ultra-550b-a55b | openrouter | supported |
+| `nemotron-cline.sh` | cline | nvidia/nemotron-3-ultra-550b-a55b | openrouter | supported |
+| `gemma-pi.sh` | pi | google/gemma-4-31b-it | openrouter | supported |
+| `gemma-cline.sh` | cline | google/gemma-4-31b-it | openrouter | supported |
 
-"scaffold" means the config file is complete and correctly set up, but the
-underlying CLI isn't installed / wired into `agent_runner.py` yet, so running
-it will fail at the agent step until that support lands.
+`pi` and `cline` run with `SANDBOX=host`: both CLIs are installed on the host
+(via Homebrew) rather than baked into the benchmark image, so their configs
+run the agent phase directly on the host machine instead of in a container.
