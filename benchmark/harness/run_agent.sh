@@ -39,13 +39,14 @@ PROVIDER=${PROVIDER:-}
 EFFORT=${EFFORT:-}
 MAX_TOKENS=${MAX_TOKENS:-1000000}
 MAX_SECONDS=${MAX_SECONDS:-1800}
+GRACE_SECONDS=${GRACE_SECONDS:-}
 SANDBOX=${SANDBOX:-container}
 MEMORY=${MEMORY:-8g}
 CPUS=${CPUS:-4}
 ENGINE=${ENGINE:-podman}
 IMG=${IMG:-agentic-opt-bench}
 
-echo "config: run=$RUN_NAME harness=$HARNESS model=${MODEL:-<default>} provider=${PROVIDER:-<unset>} effort=${EFFORT:-<model-default>} tokens=$MAX_TOKENS seconds=$MAX_SECONDS sandbox=$SANDBOX mem=$MEMORY cpus=$CPUS engine=$ENGINE"
+echo "config: run=$RUN_NAME harness=$HARNESS model=${MODEL:-<default>} provider=${PROVIDER:-<unset>} effort=${EFFORT:-<model-default>} tokens=$MAX_TOKENS seconds=$MAX_SECONDS grace=${GRACE_SECONDS:-<default>} sandbox=$SANDBOX mem=$MEMORY cpus=$CPUS engine=$ENGINE"
 
 BENCH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$BENCH/.." && pwd)"
@@ -84,6 +85,8 @@ if [[ "$SANDBOX" == "container" ]]; then
             --stats-out /workspace/agent_stats.json \
             ${MODEL:+--model "$MODEL"} \
             ${EFFORT:+--effort "$EFFORT"} \
+            ${PROVIDER:+--provider "$PROVIDER"} \
+            ${GRACE_SECONDS:+--grace-seconds "$GRACE_SECONDS"} \
         | tee "$RUN_DIR/agent.log"
 elif [[ "$SANDBOX" == "host" ]]; then
     echo "############################################################################" >&2
@@ -102,6 +105,8 @@ elif [[ "$SANDBOX" == "host" ]]; then
         --stats-out "$WS/agent_stats.json" \
         ${MODEL:+--model "$MODEL"} \
         ${EFFORT:+--effort "$EFFORT"} \
+        ${PROVIDER:+--provider "$PROVIDER"} \
+        ${GRACE_SECONDS:+--grace-seconds "$GRACE_SECONDS"} \
     | tee "$RUN_DIR/agent.log"
 else
     echo "error: SANDBOX must be 'container' or 'host' (got '$SANDBOX')" >&2

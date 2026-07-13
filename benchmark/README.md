@@ -95,7 +95,7 @@ a **model** — they're independent knobs. Supported harnesses today:
 | harness | provider | example models | auth | status |
 |---------|----------|-----------------|------|--------|
 | `claude-code` (default) | anthropic | claude-sonnet-5, claude-sonnet-4-6, claude-haiku-4-5 | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | fully supported |
-| `codex` | openai | gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol | `OPENAI_API_KEY` | fully supported |
+| `codex` | openrouter | openai/gpt-5.6-terra, openai/gpt-5.6-luna, openai/gpt-5.6-sol | `OPENROUTER_API_KEY` | fully supported |
 | `pi` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it, z-ai/glm-5.2 | `OPENROUTER_API_KEY` | fully supported |
 | `cline` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it | `OPENROUTER_API_KEY` | fully supported |
 
@@ -103,6 +103,19 @@ a **model** — they're independent knobs. Supported harnesses today:
 `cline` run with `SANDBOX=host` (agent runs directly on the host, outside the
 container) since both CLIs are installed on the host machine (via Homebrew)
 and not yet baked into the image.
+
+`codex` can target OpenRouter instead of OpenAI directly: setting
+`PROVIDER=openrouter` (consumed by `agent_runner.py --provider`, not just
+informational) points codex at OpenRouter's Responses API
+(`wire_api=responses`) and authenticates with `OPENROUTER_API_KEY` — this is
+how the GPT configs above run without a ChatGPT/codex login. Native-OpenAI
+codex is still available: set `PROVIDER=openai` (or leave it unset) and run
+`codex login` first.
+
+`agent_runner.py` also takes `--grace-seconds` (config knob `GRACE_SECONDS`,
+default 30): on a budget stop the harness is first sent SIGINT and given this
+window to flush its final usage event before a hard kill, so tokens and cost
+are still captured when the CLI supports a graceful shutdown.
 
 ### Config files
 

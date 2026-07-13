@@ -35,10 +35,11 @@ machine). The full flow is split in three steps:
 | `RUN_NAME` | (required) | leaderboard/run label; also `runs/<name>/` and `results/<name>.json` |
 | `HARNESS` | `claude-code` | which agent CLI to run: `claude-code`\|`codex`\|`pi`\|`cline` |
 | `MODEL` | Claude Code default | model id passed to the harness CLI |
-| `PROVIDER` | (informational) | which API the model is billed/routed through: `anthropic`\|`openai`\|`openrouter` — not read by the harness, documents which auth env var is needed |
+| `PROVIDER` | (unset) | which API the model is billed/routed through: `anthropic`\|`openai`\|`openrouter`. For most harnesses this is informational (documents which auth env var is needed); for `codex` it is **consumed** by `agent_runner.py --provider` to pick routing: `openai` (default, or unset) does a normal `codex login`-based direct-OpenAI run, `openrouter` points codex at OpenRouter's Responses API (`wire_api=responses`) using `OPENROUTER_API_KEY` instead — this is how GPT configs run without a ChatGPT/codex login |
 | `EFFORT` | model default (`high` for Sonnet 5 / 4.6) | reasoning effort passed to `claude --effort` (claude-code only): `low`\|`medium`\|`high`\|`xhigh`\|`max`; ignored by other harnesses |
 | `MAX_TOKENS` | `1000000` | output-token budget; agent is killed when exceeded |
 | `MAX_SECONDS` | `1800` | wall-clock budget in seconds |
+| `GRACE_SECONDS` | `30` (agent_runner default) | graceful-shutdown window: on a budget stop the harness is first sent SIGINT and given this many seconds to flush its final usage event (so tokens+cost are still captured when the CLI supports it) before a hard kill |
 | `SANDBOX` | `container` | where the agent runs: `container` (baked into the benchmark image) or `host` (CLI installed on the host instead, e.g. `pi`/`cline`) |
 | `MEMORY` | `8g` | container memory limit (RAM = swap, so no swapping) |
 | `CPUS` | `4` | container CPU limit |
@@ -54,6 +55,11 @@ a config file:
 | openai | `OPENAI_API_KEY` |
 | openrouter | `OPENROUTER_API_KEY` |
 
+Note: `codex` (the GPT configs) now defaults to `PROVIDER=openrouter`, routed
+through OpenRouter's Responses API — so it needs `OPENROUTER_API_KEY`, not
+`OPENAI_API_KEY`. Native-OpenAI codex is still available: set
+`PROVIDER=openai` (or leave it unset) and run `codex login` first.
+
 Precedence: positional args to `run_agent.sh` > values a config file exports >
 whatever is already in your environment > the defaults above.
 
@@ -67,9 +73,9 @@ To change a limit, edit the config's `export` lines (or override inline, e.g.
 | `sonnet-5.sh` | claude-code | claude-sonnet-5 | anthropic | supported |
 | `sonnet-4-6.sh` | claude-code | claude-sonnet-4-6 | anthropic | supported |
 | `haiku.sh` | claude-code | claude-haiku-4-5 | anthropic | supported |
-| `gpt-5-6-terra.sh` | codex | gpt-5.6-terra | openai | supported |
-| `gpt-5-6-luna.sh` | codex | gpt-5.6-luna | openai | supported |
-| `gpt-5-6-sol.sh` | codex | gpt-5.6-sol | openai | supported |
+| `gpt-5-6-terra.sh` | codex | openai/gpt-5.6-terra | openrouter | supported |
+| `gpt-5-6-luna.sh` | codex | openai/gpt-5.6-luna | openrouter | supported |
+| `gpt-5-6-sol.sh` | codex | openai/gpt-5.6-sol | openrouter | supported |
 | `glm-5-2.sh` | pi | z-ai/glm-5.2 | openrouter | supported |
 | `qwen3-6-pi.sh` | pi | qwen/qwen3.6-35b-a3b | openrouter | supported |
 | `qwen3-6-cline.sh` | cline | qwen/qwen3.6-35b-a3b | openrouter | supported |

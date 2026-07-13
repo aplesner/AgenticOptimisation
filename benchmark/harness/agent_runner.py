@@ -102,6 +102,16 @@ def build_cmd(harness, prompt, args):
         cmd = ["codex", "exec", prompt, "--json"]
         if args.model:
             cmd += ["-m", args.model]
+        # --provider routes codex through OpenRouter's Responses API instead of
+        # talking to OpenAI directly (bypasses a direct-OpenAI 401 when only an
+        # OpenRouter key is configured). wire_api MUST be "responses" — codex
+        # 0.141 removed "chat". Unset/"openai" leaves the native path unchanged.
+        if getattr(args, "provider", None) == "openrouter":
+            cmd += ["-c", "model_provider=openrouter",
+                    "-c", 'model_providers.openrouter.name="OpenRouter"',
+                    "-c", 'model_providers.openrouter.base_url="https://openrouter.ai/api/v1"',
+                    "-c", 'model_providers.openrouter.env_key="OPENROUTER_API_KEY"',
+                    "-c", 'model_providers.openrouter.wire_api="responses"']
         # --effort does not apply to codex; args.effort is intentionally ignored.
         cmd += ["-C", args.workdir,
                 "--skip-git-repo-check",
@@ -486,6 +496,10 @@ def main():
                    help="which coding-agent CLI to drive")
     p.add_argument("--workdir", default="/workspace")
     p.add_argument("--model", default=None)
+    p.add_argument("--provider", default=None,
+                   help="upstream provider route; only codex reads this "
+                        "(e.g. 'openrouter' to bypass direct-OpenAI auth via "
+                        "OpenRouter's Responses API). Ignored by other harnesses.")
     p.add_argument("--effort", default=None,
                    choices=["low", "medium", "high", "xhigh", "max"],
                    help="reasoning effort level passed to `claude --effort`; "
@@ -493,6 +507,11 @@ def main():
                         "not supported by codex, where it is ignored")
     p.add_argument("--max-output-tokens", type=int, default=1_000_000)
     p.add_argument("--max-seconds", type=int, default=1800)
+    p.add_argument("--grace-seconds", type=int, default=30,
+                   help="on a budget stop, wait this long after SIGINT for the "
+                        "CLI to flush its final authoritative usage event "
+                        "(claude-code's result, cline's run_result) before "
+                        "hard-killing the process group")
     p.add_argument("--stats-out", default="/workspace/agent_stats.json")
     p.add_argument("--quiet", action="store_true",
                    help="only print budget/summary lines, not the agent trace")
@@ -563,9 +582,22 @@ def main():
             except Exception:
                 pass
 
-    def kill(reason):
-        if stats["stop_reason"] == "completed":
-            stats["stop_reason"] = reason
+    # Two-phase shutdown on a budget stop: SIGINT first (graceful_stop) so a
+    # harness that only reports authoritative totals in a single final event
+    # (claude-code's `result`, cline's `run_result`) gets a chance to flush it
+    # before we hard-kill — otherwise a budget stop always falls back to the
+    # live token estimate / null cost. pi (per-message) and codex (per-turn)
+    # already report incrementally and don't need this, but are unaffected by
+    # it either way. `shutdown_state` is a plain dict (not nonlocal-able
+    # scalars) so both phases can share idempotency flags and the pending
+    # hard-kill timer handle across closures.
+    shutdown_state = {"graceful_started": False, "hard_kill_started": False,
+                       "hard_kill_timer": None}
+
+    def hard_kill():
+        if shutdown_state["hard_kill_started"]:
+            return
+        shutdown_state["hard_kill_started"] = True
         try:
             pgid = os.getpgid(proc.pid)
         except OSError:
@@ -593,7 +625,25 @@ def main():
         except Exception:
             pass
 
-    timer = threading.Timer(args.max_seconds, kill, args=("time_budget_exceeded",))
+    def graceful_stop(reason):
+        if shutdown_state["graceful_started"]:
+            return
+        shutdown_state["graceful_started"] = True
+        if stats["stop_reason"] == "completed":
+            stats["stop_reason"] = reason
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGINT)
+        except Exception:
+            pass  # best-effort; hard_kill still fires after the grace window
+        # Do NOT touch proc.stdout here — the main loop must keep draining so
+        # a final usage event emitted during the grace window is captured.
+        hk_timer = threading.Timer(args.grace_seconds, hard_kill)
+        hk_timer.daemon = True
+        shutdown_state["hard_kill_timer"] = hk_timer
+        hk_timer.start()
+
+    timer = threading.Timer(args.max_seconds, graceful_stop,
+                             args=("time_budget_exceeded",))
     timer.daemon = True
     timer.start()
 
@@ -636,23 +686,35 @@ def main():
             # but the gap isn't attributed anywhere.
 
             if parse_event(args.harness, evt, etype, stats, emit, args):
-                print(f"{stamp()} [runner] output-token budget exhausted "
-                      f"({stats['output_tokens_live_estimate']}) — stopping agent",
-                      flush=True)
-                kill("token_budget_exceeded")
-                break
+                if not shutdown_state["graceful_started"]:
+                    print(f"{stamp()} [runner] output-token budget exhausted "
+                          f"({stats['output_tokens_live_estimate']}) — stopping agent",
+                          flush=True)
+                graceful_stop("token_budget_exceeded")
+                # Keep draining: don't break. The loop ends naturally either on
+                # EOF (process exits on its own after SIGINT, during the grace
+                # window) or when hard_kill() closes stdout after grace-seconds
+                # (raises ValueError below).
 
         proc.wait(timeout=60)
     except ValueError:
-        # kill() closed stdout from the timer thread to unblock this loop.
+        # hard_kill() closed stdout from the timer thread to unblock this loop.
         try:
             proc.wait(timeout=10)
         except Exception:
             pass
     except subprocess.TimeoutExpired:
-        kill("hang_after_close")
+        if stats["stop_reason"] == "completed":
+            stats["stop_reason"] = "hang_after_close"
+        hard_kill()
     finally:
         timer.cancel()
+        # If the process exited on its own during the grace window, cancel the
+        # pending hard-kill timer so it doesn't fire (and kill nothing / log
+        # spuriously) after this function has already moved on.
+        hk_timer = shutdown_state.get("hard_kill_timer")
+        if hk_timer is not None:
+            hk_timer.cancel()
 
     stats["wall_seconds"] = round(time.monotonic() - start, 1)
     stats["exit_code"] = proc.returncode

@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Config: GPT-5.6 Sol via codex harness, 100k output tokens, 10 minute wall-clock budget.
-# Harness: codex | Provider: openai | Auth: OPENAI_API_KEY
+# Config: GPT-5.6 Sol via codex harness, routed through OpenRouter, 100k
+# output tokens, 10 minute wall-clock budget.
+# Harness: codex | Provider: openrouter | Auth: OPENROUTER_API_KEY (NOT OPENAI_API_KEY)
+#
+# codex is pointed at OpenRouter's Responses API (wire_api=responses) instead
+# of talking to OpenAI directly, so GPT runs without a `codex login` — this
+# sidesteps the direct-OpenAI 401 we hit. Set OPENROUTER_API_KEY before running.
+#
 # Usage:  ./benchmark/configs/gpt-5-6-sol.sh [run-name]
 set -euo pipefail
 
 export HARNESS="codex"
-export MODEL="gpt-5.6-sol"
-export PROVIDER="openai"        # informational: which API this model is billed/routed through
+export MODEL="openai/gpt-5.6-sol"     # OpenRouter slug (note the openai/ prefix)
+export PROVIDER="openrouter"          # selects codex's OpenRouter routing (see agent_runner.py --provider)
 export MAX_TOKENS=100000       # output-token budget
 export MAX_SECONDS=600         # 10 minutes
-export SANDBOX="container"      # codex CLI will be baked into the benchmark image
+export SANDBOX="container"      # codex CLI is baked into the benchmark image; OpenRouter is reachable
+                                 # and OPENROUTER_API_KEY is forwarded into the container
 # Note: EFFORT is claude-code-only; codex ignores it, so it is left unset here.
 
-# Other knobs (uncomment to change): MEMORY, CPUS, ENGINE, IMG
+# Other knobs (uncomment to change): MEMORY, CPUS, ENGINE, IMG, GRACE_SECONDS
 # export MEMORY=8g
 # export CPUS=4
 
