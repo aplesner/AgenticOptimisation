@@ -595,6 +595,16 @@ def main():
     }
     start = time.monotonic()
 
+    # cline reuses a persistent global hub daemon across runs, which bleeds
+    # state (stale sessions -> no-op runs) and pollutes per-event timestamps.
+    # Stop any existing hub so this run starts fresh.
+    if args.harness == "cline":
+        try:
+            subprocess.run(["cline", "hub", "stop"], timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
     stderr_log = open(os.path.join(args.workdir, "agent_stderr.log"), "w")
     proc = subprocess.Popen(cmd, cwd=args.workdir,
                             stdout=subprocess.PIPE,
@@ -793,6 +803,16 @@ def main():
     if stats["tokens_source"] is None:
         stats["output_tokens"] = stats["output_tokens_live_estimate"]
         stats["tokens_source"] = "live_sum_fallback"
+
+    # Defensive clamp: timestamp-based gap accounting (cline) can over-count if
+    # the CLI's hub daemon pollutes the event stream; never report more active
+    # time than wall time.
+    wall = stats["wall_seconds"]
+    active = stats["reasoning_seconds"] + stats["tool_seconds"]
+    if wall > 0 and active > wall:
+        scale = wall / active
+        stats["reasoning_seconds"] *= scale
+        stats["tool_seconds"] *= scale
 
     stats["reasoning_seconds"] = round(stats["reasoning_seconds"], 1)
     stats["tool_seconds"] = round(stats["tool_seconds"], 1)
