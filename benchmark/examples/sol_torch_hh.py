@@ -6,8 +6,11 @@ the Wood (1994) rejection sampler for the cosine marginal, like scipy, but:
 
   * all inner work is done with torch tensors (float64) — the rejection loop,
     the uniform tangential direction, and the rotation are vectorised;
-  * the north-pole -> mu rotation is a pair of Householder reflections applied
-    in place (O(n*dim)) rather than scipy's O(n*dim^2) QR-matrix einsum.
+  * the north-pole -> mu rotation is a SINGLE Householder reflection (O(n*dim))
+    rather than scipy's O(n*dim^2) QR-matrix einsum. vMF is rotationally
+    symmetric about mu, so a reflection (det -1) gives the same distribution as
+    a rotation and is half the work of the previous two-reflection version.
+    (See sol_torch_hh_inplace.py for the in-place, lower-peak-memory variant.)
 
 For dim == 2 and dim == 3 it uses the same closed-form special cases as scipy
 (`_rvs_2d` / `_rvs_3d`): the general rejection sampler + rotation is much slower
@@ -96,25 +99,23 @@ def _cos_marginal(dim, kappa, n, dtype):
     return x
 
 
-def _rotate_inplace(samples, mu_t):
-    """Two Householder reflections mapping e1 -> mu, applied in place.
+def _rotate_single_hh(samples, mu_t):
+    """Single Householder reflection mapping e1 -> mu (out-of-place).
 
-    H1 reflects e1 -> -e1 (negate first column); H2 reflects -e1 -> mu.
+    H(s) = s - 2 (s·u) u,  with u = (e1 - mu) / ||e1 - mu||.  Allocates a new
+    (n, dim) array (higher peak memory than the in-place variant). Handles the
+    antipodal case (mu == -e1) naturally; only mu == e1 (v == 0) needs the
+    no-rotation guard.
     """
     dim = mu_t.shape[0]
-    # H1: reflect across e1  ->  s[:,0] *= -1  (via s -= 2 (s.e1) e1)
-    samples[:, 0].mul_(-1.0)
-    # H2: reflect -e1 -> mu
     e1 = torch.zeros(dim, dtype=mu_t.dtype)
     e1[0] = 1.0
-    if torch.allclose(mu_t, -e1):        # antipodal: mu == -e1, already done by H1
+    v = e1 - mu_t
+    vnorm = torch.linalg.norm(v)
+    if vnorm < 1e-12:                    # mu ≈ e1, no rotation needed
         return samples
-    v = mu_t + e1                        # (mu - (-e1))
-    v = v / torch.linalg.norm(v)
-    dot = torch.mv(samples, v)
-    dot.mul_(2.0)
-    samples.sub_(torch.outer(dot, v))
-    return samples
+    u = v / vnorm
+    return samples - 2.0 * torch.outer(samples @ u, u)
 
 
 def rvs(mu=None, kappa=1, size=1, random_state=None):
@@ -157,6 +158,6 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
 
     mu_t = torch.from_numpy(mu_np)
     if not bool(torch.isclose(mu_t[0], torch.tensor(1.0, dtype=dtype))):
-        _rotate_inplace(samples, mu_t)
+        samples = _rotate_single_hh(samples, mu_t)
 
     return samples.numpy().reshape(out_shape)
