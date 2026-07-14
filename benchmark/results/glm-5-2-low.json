@@ -1,0 +1,328 @@
+{
+  "run": "glm-5-2-low",
+  "timestamp": "2026-07-14T21:22:07+0900",
+  "python": "3.14.6",
+  "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "correct": false,
+  "score_geomean_speedup": null,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "low",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19138,
+    "input_tokens": 30221,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 196352,
+    "total_cost_usd": 0.0674758856,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19138,
+    "reasoning_seconds": 597.7,
+    "tool_seconds": 1.8,
+    "reasoning_fraction": 0.997,
+    "reasoning_tokens": 13875,
+    "assistant_messages": 15,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 15,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast von Mises-Fisher sampling.\n\nDrop-in replacement for ``scipy.stats.vonmises_fisher.rvs`` that produces\nstatistically identical samples while being much faster (and lighter on\nmemory) for high dimensions.\n\nKey optimisations vs. the reference implementation\n---------------------------------------------------\n* The QR-based rotation in ``_rotate_samples`` (O(dim^3) for the QR plus an\n  O(n * dim^2) matrix product) is replaced by a single Householder\n  reflection that maps the north pole ``e1`` onto ``mu``.  Because the vMF\n  distribution is rotationally symmetric around its mean direction, *any*\n  orthogonal transformation sending ``e1 -> mu`` yields the correct\n  distribution.  A reflection is orthogonal, so the result is statistically\n  identical while costing only O(n * dim).\n* Sampling buffers are reused in place to keep peak memory near the size of\n  the output array.\n\"\"\"\n\nimport math\nimport numbers\n\nimport numpy as np\n\n__all__ = [\"rvs\"]\n\n\n# ---------------------------------------------------------------------------\n# random-state handling (mirrors scipy's check_random_state semantics)\n# ---------------------------------------------------------------------------\ndef _check_random_state(random_state):\n    if random_state is None or random_state is np.random:\n        return np.random.mtrand._rand\n    if isinstance(random_state, (numbers.Integral, np.integer)):\n        # Generator is faster than RandomState for the variates we use.\n        return np.random.default_rng(int(random_state))\n    if isinstance(random_state, (np.random.RandomState, np.random.Generator)):\n        return random_state\n    raise ValueError(\n        f\"'{random_state}' cannot be used to seed a numpy.random.RandomState\"\n        \" instance\"\n    )\n\n\n# ---------------------------------------------------------------------------\n# parameter validation (mirrors scipy's _process_parameters)\n# ---------------------------------------------------------------------------\ndef _process_parameters(mu, kappa):\n    mu = np.asarray(mu, dtype=np.float64)\n    if mu.ndim > 1:\n        raise ValueError(\"'mu' must have one-dimensional shape.\")\n    if not np.allclose(np.linalg.norm(mu), 1.0):\n        raise ValueError(\"'mu' must be a unit vector of norm 1.\")\n    if not mu.size > 1:\n        raise ValueError(\"'mu' must have at least two entries.\")\n    kappa_error_msg = \"'kappa' must be a positive scalar.\"\n    if not np.isscalar(kappa) or kappa < 0:\n        raise ValueError(kappa_error_msg)\n    if float(kappa) == 0.0:\n        raise ValueError(\n            \"For 'kappa=0' the von Mises-Fisher distribution \"\n            \"becomes the uniform distribution on the sphere \"\n            \"surface. Consider using \"\n            \"'scipy.stats.uniform_direction' instead.\"\n        )\n    return mu.size, mu, float(kappa)\n\n\n# ---------------------------------------------------------------------------\n# helpers\n# ---------------------------------------------------------------------------\ndef _standard_normal_into(buf, rng):\n    \"\"\"Fill ``buf`` with standard normal variates in place when possible.\"\"\"\n    if isinstance(rng, np.random.Generator):\n        rng.standard_normal(buf.shape, dtype=np.float64, out=buf)\n    else:\n        buf[...] = rng.standard_normal(buf.shape)\n\n\ndef _sample_uniform_direction_into(buf, rng):\n    \"\"\"Fill ``buf`` (shape (..., dim)) with uniform directions (Marsaglia).\"\"\"\n    _standard_normal_into(buf, rng)\n    norms = np.sqrt(np.einsum(\"...i,...i->...\", buf, buf))\n    buf /= norms[..., None]\n\n\n# ---------------------------------------------------------------------------\n# per-dimension samplers (samples are generated around e1 = [1,0,...,0])\n# ---------------------------------------------------------------------------\ndef _rvs_2d(mu, kappa, size, rng):\n    mean_angle = np.arctan2(mu[1], mu[0])\n    angle_samples = rng.vonmises(mean_angle, kappa, size=size)\n    return np.stack([np.cos(angle_samples), np.sin(angle_samples)], axis=-1)\n\n\ndef _rvs_3d(kappa, n, rng):\n    u = rng.random(n)\n    x = 1.0 + np.log(u + (1.0 - u) * np.exp(-2.0 * kappa)) / kappa\n    temp = np.sqrt(1.0 - x * x)\n\n    samples = np.empty((n, 3), dtype=np.float64)\n    samples[:, 0] = x\n    circ = samples[:, 1:]  # view (n, 2)\n    _sample_uniform_direction_into(circ, rng)\n    circ *= temp[:, None]\n    return samples\n\n\ndef _rejection_sampling(dim, kappa, n, rng):\n    \"\"\"Wood (1994) rejection sampler, mean direction e1.\"\"\"\n    d1 = dim - 1\n\n    # envelope parameter (eq. 4)\n    sqrt = np.sqrt(4.0 * kappa * kappa + d1 * d1)\n    b = (-2.0 * kappa + sqrt) / d1\n    if b == 0.0:\n        # high-kappa expansion to avoid catastrophic cancellation\n        b = (d1 / 4.0 * kappa ** -1.0 - d1 ** 3 / 64.0 * kappa ** -3.0)\n\n    node = (1.0 - b) / (1.0 + b)\n    correction = (\n        kappa * node\n        + d1 * (np.log(4.0) + np.log(b) - 2.0 * np.log1p(b))\n    )\n    halfdim = 0.5 * d1\n\n    x = np.empty(n, dtype=np.float64)\n    n_accepted = 0\n    while n_accepted < n:\n        m = n - n_accepted\n        sym_beta = rng.beta(halfdim, halfdim, size=m)\n        coord_x = (1.0 - (1.0 + b) * sym_beta) / (1.0 - (1.0 - b) * sym_beta)\n\n        accept_tol = rng.random(m)\n        # log(1 - ((1-x)/(1+x)) ... ) reformulated for stability:\n        # ln((1 + b - x + x*b) / (1 + b))\n        val = (\n            kappa * coord_x\n            + d1 * np.log((1.0 + b - coord_x + coord_x * b) / (1.0 + b))\n            - correction\n        )\n        criterion = val > np.log(accept_tol)\n\n        k = int(np.count_nonzero(criterion))\n        if k:\n            x[n_accepted : n_accepted + k] = coord_x[criterion]\n            n_accepted += k\n\n    # remaining coordinates: uniform direction on S^{d-2}, scaled\n    samples = np.empty((n, dim), dtype=np.float64)\n    samples[:, 0] = x\n    rest = samples[:, 1:]  # view (n, d1)\n    _sample_uniform_direction_into(rest, rng)\n    rest *= np.sqrt(1.0 - x * x)[:, None]\n    return samples\n\n\n# ---------------------------------------------------------------------------\n# rotation: Householder reflection mapping e1 -> mu\n# ---------------------------------------------------------------------------\ndef _rotate_householder(samples, mu):\n    \"\"\"Reflect samples (currently around e1) so their mean direction is mu.\n\n    Uses v = e1 - mu;  H = I - 2 v v^T / (v^T v) satisfies H e1 = mu exactly.\n    Because vMF is rotationally symmetric, a reflection is statistically\n    equivalent to the proper rotation used by scipy.\n    \"\"\"\n    dim = mu.shape[0]\n    v = -mu  # copy\n    v[0] += 1.0  # v = e1 - mu\n    vv = float(v @ v)  # = 2 * (1 - mu[0])\n    if vv <= 0.0:\n        # mu == e1 exactly: nothing to do\n        return samples\n    factor = 2.0 / vv\n    # samples -= factor * (samples @ v)[:, None] * v  (in place)\n    dot = samples @ v\n    dot *= factor\n    samples -= dot[:, None] * v\n    return samples\n\n\n# ---------------------------------------------------------------------------\n# size handling\n# ---------------------------------------------------------------------------\ndef _parse_size(size):\n    \"\"\"Return (n_samples, reshape_shape, squeeze).\n\n    reshape_shape is the full output shape (without the trailing dim) used to\n    reshape the (n, dim) buffer, or None when the result should be squeezed to\n    (dim,).\n    \"\"\"\n    if size is None:\n        return 1, None\n    if np.iterable(size):\n        size_tuple = tuple(int(s) for s in size)\n    else:\n        size_tuple = (int(size),)\n    n = 1\n    for s in size_tuple:\n        n *= s\n    return n, size_tuple\n\n\n# ---------------------------------------------------------------------------\n# public entry point\n# ---------------------------------------------------------------------------\ndef rvs(mu=None, kappa=1, size=1, random_state=None):\n    \"\"\"Draw samples from a von Mises-Fisher distribution.\n\n    Behaves like ``scipy.stats.vonmises_fisher.rvs``.\n    \"\"\"\n    dim, mu, kappa = _process_parameters(mu, kappa)\n    rng = _check_random_state(random_state)\n\n    if dim == 2:\n        # 2D handles the size argument natively (incl. size=None -> (2,))\n        return _rvs_2d(mu, kappa, size, rng)\n\n    n, size_tuple = _parse_size(size)\n\n    if dim == 3:\n        samples = _rvs_3d(kappa, n, rng)\n    else:\n        samples = _rejection_sampling(dim, kappa, n, rng)\n\n    samples = _rotate_householder(samples, mu)\n\n    # reshape to the requested output shape\n    if size_tuple is None:\n        samples = samples.reshape(dim)\n    else:\n        samples = samples.reshape(size_tuple + (dim,))\n    return samples\n",
+  "solution_sha256": "3b51ffe647b5b5e4059b6fd9aa83f7c17f0dbc1f0bd4ba8bdd5c3903b046d6fd",
+  "interface": [
+    {
+      "name": "output shapes (int, 1, None, tuple)",
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "name": "float64 dtype",
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "name": "samples are unit vectors",
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "name": "deterministic given a seed (Generator and int)",
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "name": "consecutive calls on one Generator differ",
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "name": "rejects non-unit mu and kappa <= 0",
+      "ok": true
+    }
+  ],
+  "distribution": [
+    {
+      "dim": 2,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.122756,
+        0.684814,
+        0.339504
+      ],
+      "ok": true
+    },
+    {
+      "dim": 2,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.5089,
+        0.961664,
+        0.961664
+      ],
+      "ok": true
+    },
+    {
+      "dim": 2,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.184542,
+        0.344665,
+        0.344665
+      ],
+      "ok": true
+    },
+    {
+      "dim": 3,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 3,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 3,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 4,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 4,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 4,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 8,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 8,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 8,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 32,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 32,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 32,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 128,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 128,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 128,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 256,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 256,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 256,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 512,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 512,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 512,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 1024,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 8000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 1024,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 8000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 1024,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 8000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 2048,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 8000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 2048,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 8000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 2048,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 8000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    },
+    {
+      "dim": 8,
+      "kappa": 50.0,
+      "mu": "-e1-ish",
+      "n": 30000,
+      "ok": false,
+      "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order."
+    }
+  ],
+  "error": "ValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order.",
+  "traceback": "Traceback (most recent call last):\n  File \"/Users/andreas.plesner/code/AgenticOptimisation/benchmark/verifier/verify.py\", line 535, in main\n    geomean, table = bench(sol_rvs, orig_rvs, numpy_rvs, timing_dims,\n                     ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                           TIMING_KAPPA, repeats)\n                           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/andreas.plesner/code/AgenticOptimisation/benchmark/verifier/verify.py\", line 346, in bench\n    t_probe = _timed_call(sol_rvs, mu, kappa, scipy_size, seed=500)\n  File \"/Users/andreas.plesner/code/AgenticOptimisation/benchmark/verifier/verify.py\", line 285, in _timed_call\n    fn(mu=mu, kappa=kappa, size=size, random_state=rng)\n    ~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/var/folders/g8/8xcwvn5x0ln_tjzml7qxxkmm0000gp/T/solution_4cyhkgi1/solution.py\", line 223, in rvs\n    samples = _rvs_3d(kappa, n, rng)\n  File \"/var/folders/g8/8xcwvn5x0ln_tjzml7qxxkmm0000gp/T/solution_4cyhkgi1/solution.py\", line 104, in _rvs_3d\n    _sample_uniform_direction_into(circ, rng)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^\n  File \"/var/folders/g8/8xcwvn5x0ln_tjzml7qxxkmm0000gp/T/solution_4cyhkgi1/solution.py\", line 82, in _sample_uniform_direction_into\n    _standard_normal_into(buf, rng)\n    ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^\n  File \"/var/folders/g8/8xcwvn5x0ln_tjzml7qxxkmm0000gp/T/solution_4cyhkgi1/solution.py\", line 75, in _standard_normal_into\n    rng.standard_normal(buf.shape, dtype=np.float64, out=buf)\n    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"numpy/random/_generator.pyx\", line 1181, in numpy.random._generator.Generator.standard_normal\n  File \"numpy/random/_common.pyx\", line 306, in numpy.random._common.double_fill\n  File \"numpy/random/_common.pyx\", line 277, in numpy.random._common.check_output\nValueError: Supplied output array must be contiguous, writable, aligned, and in machine byte-order.\n"
+}
