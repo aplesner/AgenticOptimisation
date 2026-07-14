@@ -81,7 +81,11 @@ REPEATS = 3
 TARGET_SECONDS = 5.0                   # one reference call should take ~this long
 PROBE_FAST_THRESHOLD = 1.0             # candidate < this at scipy_size -> use numpy_size
 PROBE_SIZE = 4_000                     # cheap probe to estimate a per-sample rate
-SIZE_CAP_OUTPUT_BYTES = 1_200_000_000  # <= ~1.2 GB output per call (peak ~4-5x this, <8 GB)
+# Per-call output cap. Default 1.2 GB keeps peak (~4-5x) under the 8 GB container.
+# Override via BENCH_SIZE_CAP_BYTES on a bigger host so very fast (e.g.
+# multithreaded) candidates get large-enough calls to measure at steady state
+# rather than being dominated by per-call/dispatch overhead at small sizes.
+SIZE_CAP_OUTPUT_BYTES = int(os.environ.get("BENCH_SIZE_CAP_BYTES", 1_200_000_000))
 MIN_SIZE = 2_000
 
 
