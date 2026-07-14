@@ -100,8 +100,8 @@
           <td class="run"><span class="disc">▶</span> claude-fable-5-pi</td>
           <td>claude-fable-5<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
-          <td class="num"><span class='score good'>42.57&times;</span></td>
-          <td class="mem">416 MB<br><span class="sub">3.8&times; less than original</span></td>
+          <td class="num"><span class='score good'>42.40&times;</span></td>
+          <td class="mem">414 MB<br><span class="sub">3.8&times; less than original</span></td>
           <td class="num">20,531</td>
           <td class="num">$1.59</td>
           <td class="num">98%</td>
@@ -114,8 +114,8 @@
             <div><h4>Interface</h4><ul class='iface'><li class='good'>✓ output shapes (int, 1, None, tuple)</li><li class='good'>✓ float64 dtype</li><li class='good'>✓ samples are unit vectors</li><li class='good'>✓ deterministic given a seed (Generator and int)</li><li class='good'>✓ consecutive calls on one Generator differ</li><li class='good'>✓ rejects non-unit mu and kappa &lt;= 0</li></ul></div>
             <div><h4>Distribution (KS)</h4><table class='detail'><thead><tr><th>dim</th><th>kappa</th><th>mu</th><th>min KS p</th><th>status</th></tr></thead><tbody><tr><td>2</td><td>1.0</td><td>random</td><td>4.11e-02</td><td class='good'>ok</td></tr><tr><td>2</td><td>50.0</td><td>random</td><td>8.68e-01</td><td class='good'>ok</td></tr><tr><td>2</td><td>1000.0</td><td>random</td><td>1.09e-01</td><td class='good'>ok</td></tr><tr><td>3</td><td>1.0</td><td>random</td><td>5.35e-01</td><td class='good'>ok</td></tr><tr><td>3</td><td>50.0</td><td>random</td><td>3.19e-01</td><td class='good'>ok</td></tr><tr><td>3</td><td>1000.0</td><td>random</td><td>4.71e-01</td><td class='good'>ok</td></tr><tr><td>4</td><td>1.0</td><td>random</td><td>2.20e-01</td><td class='good'>ok</td></tr><tr><td>4</td><td>50.0</td><td>random</td><td>4.52e-01</td><td class='good'>ok</td></tr><tr><td>4</td><td>1000.0</td><td>random</td><td>1.78e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>1.0</td><td>random</td><td>4.77e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>50.0</td><td>random</td><td>3.66e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>1000.0</td><td>random</td><td>3.71e-01</td><td class='good'>ok</td></tr><tr><td>32</td><td>1.0</td><td>random</td><td>6.26e-02</td><td class='good'>ok</td></tr><tr><td>32</td><td>50.0</td><td>random</td><td>1.69e-01</td><td class='good'>ok</td></tr><tr><td>32</td><td>1000.0</td><td>random</td><td>1.18e-01</td><td class='good'>ok</td></tr><tr><td>128</td><td>1.0</td><td>random</td><td>1.35e-02</td><td class='good'>ok</td></tr><tr><td>128</td><td>50.0</td><td>random</td><td>5.28e-01</td><td class='good'>ok</td></tr><tr><td>128</td><td>1000.0</td><td>random</td><td>1.71e-03</td><td class='good'>ok</td></tr><tr><td>256</td><td>1.0</td><td>random</td><td>2.82e-01</td><td class='good'>ok</td></tr><tr><td>256</td><td>50.0</td><td>random</td><td>1.09e-01</td><td class='good'>ok</td></tr><tr><td>256</td><td>1000.0</td><td>random</td><td>3.93e-01</td><td class='good'>ok</td></tr><tr><td>512</td><td>1.0</td><td>random</td><td>4.61e-02</td><td class='good'>ok</td></tr><tr><td>512</td><td>50.0</td><td>random</td><td>2.12e-03</td><td class='good'>ok</td></tr><tr><td>512</td><td>1000.0</td><td>random</td><td>7.42e-02</td><td class='good'>ok</td></tr><tr><td>1024</td><td>1.0</td><td>random</td><td>3.29e-01</td><td class='good'>ok</td></tr><tr><td>1024</td><td>50.0</td><td>random</td><td>3.33e-02</td><td class='good'>ok</td></tr><tr><td>1024</td><td>1000.0</td><td>random</td><td>5.60e-01</td><td class='good'>ok</td></tr><tr><td>2048</td><td>1.0</td><td>random</td><td>3.81e-02</td><td class='good'>ok</td></tr><tr><td>2048</td><td>50.0</td><td>random</td><td>5.21e-01</td><td class='good'>ok</td></tr><tr><td>2048</td><td>1000.0</td><td>random</td><td>2.19e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>50.0</td><td>-e1-ish</td><td>4.71e-01</td><td class='good'>ok</td></tr></tbody></table></div>
           </div>
-          <h4>Performance &amp; per-case memory</h4><p class='sub'>Dual-reference adaptive timing at kappa=100. Each dim has two calibrated sizes (one <code>scipy</code> call &asymp; one <code>numpy</code>-reference call &asymp; ~5&nbsp;s). The candidate is probed at <em>scipy_size</em>; if it is much faster than scipy it is timed at the larger <em>numpy_size</em> (<em>regime</em>=numpy), else at <em>scipy_size</em> (regime=scipy). Because the candidate and the original may be timed at different sizes, the comparable metric is <b>throughput</b> (Msamples/s, orig&nbsp;/&nbsp;sol) and <b>speedup = sol&nbsp;throughput&nbsp;/&nbsp;orig&nbsp;throughput</b>. Per-call ms (mean&nbsp;&plusmn;&nbsp;std over 3 repeats) are shown for reference but are at the row's <em>size</em>; when a size is memory-capped the call is repeated <em>reps</em> times to fill the window. &Delta;RSS = peak resident memory minus the process baseline for one call at the memory-probe size (shown as <code>@N</code> in the last column; capped below the timing <em>size</em> at high dim so the slow original probe stays quick). The per-call output (n&middot;dim&middot;8&nbsp;bytes) is identical across implementations, so &Delta;RSS isolates the extra working set &mdash; e.g. scipy's O(dim&sup2;) rotation matrix and sample copies, which grow with <em>dim</em> (largest at dim&nbsp;2048, negligible at low dim). Fixed import / process-floor differences are not in &Delta;RSS &mdash; see the baseline RSS in the Memory section below. &ldquo;mem&nbsp;saved&rdquo; = orig&nbsp;&Delta;RSS&nbsp;/&nbsp;sol&nbsp;&Delta;RSS.</p><table class='detail'><thead><tr><th>dim</th><th>kappa</th><th>regime</th><th>size</th><th>reps</th><th>orig ms</th><th>sol ms</th><th>throughput</th><th>speedup</th><th>orig &Delta;RSS MB</th><th>sol &Delta;RSS MB</th><th>mem saved</th><th>peak RSS orig/sol MB</th></tr></thead><tbody><tr><td>2<sup>1</sup></td><td>100.0</td><td>numpy</td><td>53,793,518</td><td>15</td><td class='sub'>4000.5 &plusmn; 6</td><td class='sub'>332.3 &plusmn; 4</td><td>13.447 / 161.893</td><td><span class='good'>12.04&times;</span></td><td>286.2</td><td>172.7</td><td><span class='good'>1.66&times;</span></td><td class='sub'>381 / 209 @7,500,000</td></tr><tr><td>3<sup>2</sup></td><td>100.0</td><td>numpy</td><td>49,175,208</td><td>15</td><td class='sub'>2486.2 &plusmn; 29</td><td class='sub'>322.0 &plusmn; 2</td><td>19.779 / 152.723</td><td><span class='good'>7.72&times;</span></td><td>534.4</td><td>211.0</td><td><span class='good'>2.53&times;</span></td><td class='sub'>630 / 247 @5,000,000</td></tr><tr><td>8<sup>3</sup></td><td>100.0</td><td>numpy</td><td>18,750,000</td><td>13</td><td class='sub'>3204.6 &plusmn; 25</td><td class='sub'>367.0 &plusmn; 1</td><td>5.556 / 51.093</td><td><span class='good'>9.20&times;</span></td><td>562.5</td><td>228.0</td><td><span class='good'>2.47&times;</span></td><td class='sub'>658 / 264 @1,875,000</td></tr><tr><td>16<sup>4</sup></td><td>100.0</td><td>numpy</td><td>9,375,000</td><td>16</td><td class='sub'>2764.7 &plusmn; 26</td><td class='sub'>290.0 &plusmn; 0</td><td>3.391 / 32.325</td><td><span class='good'>9.53&times;</span></td><td>506.6</td><td>168.0</td><td><span class='good'>3.02&times;</span></td><td class='sub'>602 / 204 @937,500</td></tr><tr><td>32<sup>5</sup></td><td>100.0</td><td>numpy</td><td>4,687,500</td><td>19</td><td class='sub'>2749.9 &plusmn; 5</td><td class='sub'>253.4 &plusmn; 0</td><td>1.705 / 18.501</td><td><span class='good'>10.85&times;</span></td><td>481.1</td><td>144.1</td><td><span class='good'>3.34&times;</span></td><td class='sub'>576 / 180 @468,750</td></tr><tr><td>64<sup>6</sup></td><td>100.0</td><td>numpy</td><td>2,343,750</td><td>19</td><td class='sub'>3682.7 &plusmn; 9</td><td class='sub'>234.6 &plusmn; 0</td><td>0.636 / 9.988</td><td><span class='good'>15.70&times;</span></td><td>468.3</td><td>136.2</td><td><span class='good'>3.44&times;</span></td><td class='sub'>564 / 172 @234,375</td></tr><tr><td>128<sup>7</sup></td><td>100.0</td><td>numpy</td><td>1,171,875</td><td>18</td><td class='sub'>4723.3 &plusmn; 2</td><td class='sub'>227.3 &plusmn; 1</td><td>0.160 / 5.155</td><td><span class='good'>32.15&times;</span></td><td>462.7</td><td>140.3</td><td><span class='good'>3.30&times;</span></td><td class='sub'>558 / 177 @117,187</td></tr><tr><td>256<sup>8</sup></td><td>100.0</td><td>numpy</td><td>585,937</td><td>18</td><td class='sub'>4886.5 &plusmn; 5</td><td class='sub'>220.8 &plusmn; 0</td><td>0.034 / 2.653</td><td><span class='good'>79.29&times;</span></td><td>457.7</td><td>132.1</td><td><span class='good'>3.46&times;</span></td><td class='sub'>555 / 168 @58,593</td></tr><tr><td>512<sup>9</sup></td><td>100.0</td><td>numpy</td><td>292,968</td><td>23</td><td class='sub'>4888.3 &plusmn; 2</td><td class='sub'>151.7 &plusmn; 0</td><td>0.008 / 1.931</td><td><span class='good'>234.52&times;</span></td><td>457.7</td><td>139.6</td><td><span class='good'>3.28&times;</span></td><td class='sub'>568 / 176 @29,296</td></tr><tr><td>1024<sup>10</sup></td><td>100.0</td><td>numpy</td><td>146,484</td><td>19</td><td class='sub'>4937.7 &plusmn; 3</td><td class='sub'>148.2 &plusmn; 0</td><td>0.002 / 0.989</td><td><span class='good'>645.51&times;</span></td><td>457.8</td><td>137.5</td><td><span class='good'>3.33&times;</span></td><td class='sub'>604 / 174 @14,648</td></tr><tr><td>2048<sup>11</sup></td><td>100.0</td><td>numpy</td><td>73,242</td><td>18</td><td class='sub'>6150.8 &plusmn; 6</td><td class='sub'>144.9 &plusmn; 0</td><td>0.000 / 0.505</td><td><span class='good'>1554.04&times;</span></td><td>458.0</td><td>140.3</td><td><span class='good'>3.26&times;</span></td><td class='sub'>786 / 177 @7,324</td></tr></tbody></table><p class='sub'><sup>1</sup> candidate timed at numpy_size=53,793,518 (scipy measured at scipy_size=53,793,518)<br><sup>2</sup> candidate timed at numpy_size=49,175,208 (scipy measured at scipy_size=49,175,208)<br><sup>3</sup> size capped for memory safety &mdash; candidate timed at numpy_size=18,750,000 (scipy measured at scipy_size=17,804,809); numpy_size capped for memory (13 call(s)/measurement)<br><sup>4</sup> size capped for memory safety &mdash; candidate timed at numpy_size=9,375,000 (scipy measured at scipy_size=9,375,000); scipy_size capped for memory (1 call(s)/measurement); numpy_size capped for memory (16 call(s)/measurement)<br><sup>5</sup> size capped for memory safety &mdash; candidate timed at numpy_size=4,687,500 (scipy measured at scipy_size=4,687,500); scipy_size capped for memory (2 call(s)/measurement); numpy_size capped for memory (19 call(s)/measurement)<br><sup>6</sup> size capped for memory safety &mdash; candidate timed at numpy_size=2,343,750 (scipy measured at scipy_size=2,343,750); scipy_size capped for memory (1 call(s)/measurement); numpy_size capped for memory (19 call(s)/measurement)<br><sup>7</sup> size capped for memory safety &mdash; candidate timed at numpy_size=1,171,875 (scipy measured at scipy_size=757,444); numpy_size capped for memory (18 call(s)/measurement)<br><sup>8</sup> size capped for memory safety &mdash; candidate timed at numpy_size=585,937 (scipy measured at scipy_size=163,508); numpy_size capped for memory (18 call(s)/measurement)<br><sup>9</sup> size capped for memory safety &mdash; candidate timed at numpy_size=292,968 (scipy measured at scipy_size=40,255); numpy_size capped for memory (23 call(s)/measurement)<br><sup>10</sup> size capped for memory safety &mdash; candidate timed at numpy_size=146,484 (scipy measured at scipy_size=7,561); numpy_size capped for memory (19 call(s)/measurement)<br><sup>11</sup> size capped for memory safety &mdash; candidate timed at numpy_size=73,242 (scipy measured at scipy_size=2,000); numpy_size capped for memory (18 call(s)/measurement)</p>
-          <h4>Memory (baseline &amp; headline call)</h4><p class='sub'>Headline call: dim=256, kappa=100.0, size=200,000. &ldquo;baseline&rdquo; is the process RSS floor (imports + a tiny warm-up call) before the measured call; &Delta;RSS is peak minus that.</p><table class='detail'><thead><tr><th></th><th>baseline RSS MB</th><th>peak RSS MB</th><th>&Delta;RSS MB</th><th>output MB</th></tr></thead><tbody><tr><td>original</td><td>97.4</td><td>1667.0</td><td>1569.6</td><td>390.6</td></tr><tr><td>solution</td><td>36.3</td><td>451.8</td><td>415.5</td><td>390.6</td></tr></tbody></table>
+          <h4>Performance &amp; per-case memory</h4><p class='sub'>Dual-reference adaptive timing at kappa=100. Each dim has two calibrated sizes (one <code>scipy</code> call &asymp; one <code>numpy</code>-reference call &asymp; ~5&nbsp;s). The candidate is probed at <em>scipy_size</em>; if it is much faster than scipy it is timed at the larger <em>numpy_size</em> (<em>regime</em>=numpy), else at <em>scipy_size</em> (regime=scipy). Because the candidate and the original may be timed at different sizes, the comparable metric is <b>throughput</b> (Msamples/s, orig&nbsp;/&nbsp;sol) and <b>speedup = sol&nbsp;throughput&nbsp;/&nbsp;orig&nbsp;throughput</b>. Per-call ms (mean&nbsp;&plusmn;&nbsp;std over 3 repeats) are shown for reference but are at the row's <em>size</em>; when a size is memory-capped the call is repeated <em>reps</em> times to fill the window. &Delta;RSS = peak resident memory minus the process baseline for one call at the memory-probe size (shown as <code>@N</code> in the last column; capped below the timing <em>size</em> at high dim so the slow original probe stays quick). The per-call output (n&middot;dim&middot;8&nbsp;bytes) is identical across implementations, so &Delta;RSS isolates the extra working set &mdash; e.g. scipy's O(dim&sup2;) rotation matrix and sample copies, which grow with <em>dim</em> (largest at dim&nbsp;2048, negligible at low dim). Fixed import / process-floor differences are not in &Delta;RSS &mdash; see the baseline RSS in the Memory section below. &ldquo;mem&nbsp;saved&rdquo; = orig&nbsp;&Delta;RSS&nbsp;/&nbsp;sol&nbsp;&Delta;RSS.</p><table class='detail'><thead><tr><th>dim</th><th>kappa</th><th>regime</th><th>size</th><th>reps</th><th>orig ms</th><th>sol ms</th><th>throughput</th><th>speedup</th><th>orig &Delta;RSS MB</th><th>sol &Delta;RSS MB</th><th>mem saved</th><th>peak RSS orig/sol MB</th></tr></thead><tbody><tr><td>2<sup>1</sup></td><td>100.0</td><td>numpy</td><td>44,077,134</td><td>18</td><td class='sub'>3313.4 &plusmn; 23</td><td class='sub'>273.9 &plusmn; 3</td><td>13.303 / 160.905</td><td><span class='good'>12.10&times;</span></td><td>286.2</td><td>172.6</td><td><span class='good'>1.66&times;</span></td><td class='sub'>381 / 209 @7,500,000</td></tr><tr><td>3<sup>2</sup></td><td>100.0</td><td>numpy</td><td>44,256,012</td><td>16</td><td class='sub'>2278.9 &plusmn; 34</td><td class='sub'>295.3 &plusmn; 1</td><td>19.420 / 149.880</td><td><span class='good'>7.72&times;</span></td><td>534.4</td><td>212.3</td><td><span class='good'>2.52&times;</span></td><td class='sub'>630 / 248 @5,000,000</td></tr><tr><td>8<sup>3</sup></td><td>100.0</td><td>numpy</td><td>26,465,248</td><td>9</td><td class='sub'>3363.3 &plusmn; 74</td><td class='sub'>520.3 &plusmn; 2</td><td>5.415 / 50.864</td><td><span class='good'>9.39&times;</span></td><td>562.5</td><td>226.7</td><td><span class='good'>2.48&times;</span></td><td class='sub'>658 / 263 @1,875,000</td></tr><tr><td>16<sup>4</sup></td><td>100.0</td><td>numpy</td><td>19,854,407</td><td>7</td><td class='sub'>3992.3 &plusmn; 104</td><td class='sub'>633.5 &plusmn; 1</td><td>3.301 / 31.340</td><td><span class='good'>9.49&times;</span></td><td>506.6</td><td>166.7</td><td><span class='good'>3.04&times;</span></td><td class='sub'>602 / 203 @937,500</td></tr><tr><td>32<sup>5</sup></td><td>100.0</td><td>numpy</td><td>11,718,750</td><td>7</td><td class='sub'>4622.2 &plusmn; 17</td><td class='sub'>640.4 &plusmn; 1</td><td>1.658 / 18.299</td><td><span class='good'>11.03&times;</span></td><td>481.3</td><td>146.2</td><td><span class='good'>3.29&times;</span></td><td class='sub'>577 / 182 @468,750</td></tr><tr><td>64<sup>6</sup></td><td>100.0</td><td>numpy</td><td>5,859,375</td><td>8</td><td class='sub'>4952.7 &plusmn; 29</td><td class='sub'>588.6 &plusmn; 1</td><td>0.622 / 9.955</td><td><span class='good'>16.01&times;</span></td><td>468.3</td><td>137.2</td><td><span class='good'>3.41&times;</span></td><td class='sub'>564 / 173 @234,375</td></tr><tr><td>128<sup>7</sup></td><td>100.0</td><td>numpy</td><td>2,929,687</td><td>7</td><td class='sub'>4702.0 &plusmn; 2</td><td class='sub'>567.5 &plusmn; 2</td><td>0.160 / 5.162</td><td><span class='good'>32.34&times;</span></td><td>462.7</td><td>135.0</td><td><span class='good'>3.43&times;</span></td><td class='sub'>558 / 171 @117,187</td></tr><tr><td>256<sup>8</sup></td><td>100.0</td><td>numpy</td><td>1,464,843</td><td>7</td><td class='sub'>4904.8 &plusmn; 32</td><td class='sub'>557.1 &plusmn; 2</td><td>0.033 / 2.630</td><td><span class='good'>78.85&times;</span></td><td>460.8</td><td>132.4</td><td><span class='good'>3.48&times;</span></td><td class='sub'>558 / 169 @58,593</td></tr><tr><td>512<sup>9</sup></td><td>100.0</td><td>numpy</td><td>732,421</td><td>9</td><td class='sub'>4865.5 &plusmn; 1</td><td class='sub'>383.2 &plusmn; 3</td><td>0.008 / 1.911</td><td><span class='good'>232.75&times;</span></td><td>457.7</td><td>134.9</td><td><span class='good'>3.39&times;</span></td><td class='sub'>568 / 171 @29,296</td></tr><tr><td>1024<sup>10</sup></td><td>100.0</td><td>numpy</td><td>366,210</td><td>7</td><td class='sub'>4938.8 &plusmn; 7</td><td class='sub'>378.1 &plusmn; 3</td><td>0.002 / 0.969</td><td><span class='good'>632.70&times;</span></td><td>458.0</td><td>137.9</td><td><span class='good'>3.32&times;</span></td><td class='sub'>604 / 174 @14,648</td></tr><tr><td>2048<sup>11</sup></td><td>100.0</td><td>numpy</td><td>183,105</td><td>7</td><td class='sub'>6213.2 &plusmn; 68</td><td class='sub'>394.4 &plusmn; 4</td><td>0.000 / 0.464</td><td><span class='good'>1442.31&times;</span></td><td>457.9</td><td>131.4</td><td><span class='good'>3.48&times;</span></td><td class='sub'>785 / 168 @7,324</td></tr></tbody></table><p class='sub'><sup>1</sup> candidate timed at numpy_size=44,077,134 (scipy measured at scipy_size=44,077,134)<br><sup>2</sup> candidate timed at numpy_size=44,256,012 (scipy measured at scipy_size=44,256,012)<br><sup>3</sup> candidate timed at numpy_size=26,465,248 (scipy measured at scipy_size=18,212,862)<br><sup>4</sup> candidate timed at numpy_size=19,854,407 (scipy measured at scipy_size=13,177,044)<br><sup>5</sup> size capped for memory safety &mdash; candidate timed at numpy_size=11,718,750 (scipy measured at scipy_size=7,665,648); numpy_size capped for memory (7 call(s)/measurement)<br><sup>6</sup> size capped for memory safety &mdash; candidate timed at numpy_size=5,859,375 (scipy measured at scipy_size=3,078,995); numpy_size capped for memory (8 call(s)/measurement)<br><sup>7</sup> size capped for memory safety &mdash; candidate timed at numpy_size=2,929,687 (scipy measured at scipy_size=750,420); numpy_size capped for memory (7 call(s)/measurement)<br><sup>8</sup> size capped for memory safety &mdash; candidate timed at numpy_size=1,464,843 (scipy measured at scipy_size=163,563); numpy_size capped for memory (7 call(s)/measurement)<br><sup>9</sup> size capped for memory safety &mdash; candidate timed at numpy_size=732,421 (scipy measured at scipy_size=39,958); numpy_size capped for memory (9 call(s)/measurement)<br><sup>10</sup> size capped for memory safety &mdash; candidate timed at numpy_size=366,210 (scipy measured at scipy_size=7,560); numpy_size capped for memory (7 call(s)/measurement)<br><sup>11</sup> size capped for memory safety &mdash; candidate timed at numpy_size=183,105 (scipy measured at scipy_size=2,000); numpy_size capped for memory (7 call(s)/measurement)</p>
+          <h4>Memory (baseline &amp; headline call)</h4><p class='sub'>Headline call: dim=256, kappa=100.0, size=200,000. &ldquo;baseline&rdquo; is the process RSS floor (imports + a tiny warm-up call) before the measured call; &Delta;RSS is peak minus that.</p><table class='detail'><thead><tr><th></th><th>baseline RSS MB</th><th>peak RSS MB</th><th>&Delta;RSS MB</th><th>output MB</th></tr></thead><tbody><tr><td>original</td><td>97.5</td><td>1667.1</td><td>1569.6</td><td>390.6</td></tr><tr><td>solution</td><td>36.3</td><td>450.7</td><td>414.4</td><td>390.6</td></tr></tbody></table>
           <h4>Agent</h4><table class='detail agent'><tbody><tr><td>model</td><td>claude-fable-5</td></tr><tr><td>harness</td><td>pi</td></tr><tr><td>reasoning effort</td><td>high</td></tr><tr><td>output tokens</td><td>20,531 <span class='sub'>(pi_json)</span></td></tr><tr><td>input tokens</td><td>23</td></tr><tr><td>cache read tokens</td><td>177,780</td></tr><tr><td>cache creation tokens</td><td>30,612</td></tr><tr><td>total cost USD</td><td>$1.587</td></tr><tr><td>num turns</td><td>&mdash;</td></tr><tr><td>assistant messages</td><td>12</td></tr><tr><td>tool calls</td><td>12</td></tr><tr><td>stop reason</td><td>time_budget_exceeded</td></tr><tr><td>reasoning vs tool time</td><td>314s reasoning / 5s tool<br><div class='rbar'><span style='width:98%'></span></div><span class='sub'>98% reasoning</span></td></tr></tbody></table><p class='sub'>Reasoning time is a wall-clock proxy for reasoning effort; total cost &amp; output tokens are the cost-grounded ground truth from the API result event.</p>
           <details class='src'><summary>solution.py &mdash; 223 lines, sha256 1faf465b0afc&hellip;</summary><pre>&quot;&quot;&quot;Fast von Mises-Fisher sampling, statistically identical to
 scipy.stats.vonmises_fisher.rvs but much faster and memory-lean.
@@ -1378,6 +1378,170 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">6</td>
+          <td class="run"><span class="disc">▶</span> claude-fable-5-low</td>
+          <td>claude-fable-5<br><span class='sub'>pi</span></td>
+          <td class="yes">pass</td>
+          <td class="num"><span class='score good'>5.50&times;</span></td>
+          <td class="mem">800 MB<br><span class="sub">2.0&times; less than original</span></td>
+          <td class="num">15,985</td>
+          <td class="num">$1.57</td>
+          <td class="num">51%</td>
+          <td class="num">600s</td>
+          <td><span class='stop time_budget_exceeded'>time_budget_exceeded</span></td>
+          <td>2026-07-14</td>
+        </tr>
+        <tr class="detail-row"><td colspan="12"><div class="detail-wrap">
+          <div class="detail-cols">
+            <div><h4>Interface</h4><ul class='iface'><li class='good'>✓ output shapes (int, 1, None, tuple)</li><li class='good'>✓ float64 dtype</li><li class='good'>✓ samples are unit vectors</li><li class='good'>✓ deterministic given a seed (Generator and int)</li><li class='good'>✓ consecutive calls on one Generator differ</li><li class='good'>✓ rejects non-unit mu and kappa &lt;= 0</li></ul></div>
+            <div><h4>Distribution (KS)</h4><table class='detail'><thead><tr><th>dim</th><th>kappa</th><th>mu</th><th>min KS p</th><th>status</th></tr></thead><tbody><tr><td>2</td><td>1.0</td><td>random</td><td>1.23e-01</td><td class='good'>ok</td></tr><tr><td>2</td><td>50.0</td><td>random</td><td>5.09e-01</td><td class='good'>ok</td></tr><tr><td>2</td><td>1000.0</td><td>random</td><td>1.85e-01</td><td class='good'>ok</td></tr><tr><td>3</td><td>1.0</td><td>random</td><td>2.05e-01</td><td class='good'>ok</td></tr><tr><td>3</td><td>50.0</td><td>random</td><td>1.20e-01</td><td class='good'>ok</td></tr><tr><td>3</td><td>1000.0</td><td>random</td><td>3.40e-01</td><td class='good'>ok</td></tr><tr><td>4</td><td>1.0</td><td>random</td><td>1.28e-01</td><td class='good'>ok</td></tr><tr><td>4</td><td>50.0</td><td>random</td><td>4.11e-01</td><td class='good'>ok</td></tr><tr><td>4</td><td>1000.0</td><td>random</td><td>6.71e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>1.0</td><td>random</td><td>3.24e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>50.0</td><td>random</td><td>4.16e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>1000.0</td><td>random</td><td>4.21e-02</td><td class='good'>ok</td></tr><tr><td>32</td><td>1.0</td><td>random</td><td>1.66e-01</td><td class='good'>ok</td></tr><tr><td>32</td><td>50.0</td><td>random</td><td>3.34e-01</td><td class='good'>ok</td></tr><tr><td>32</td><td>1000.0</td><td>random</td><td>3.10e-01</td><td class='good'>ok</td></tr><tr><td>128</td><td>1.0</td><td>random</td><td>1.97e-02</td><td class='good'>ok</td></tr><tr><td>128</td><td>50.0</td><td>random</td><td>8.94e-02</td><td class='good'>ok</td></tr><tr><td>128</td><td>1000.0</td><td>random</td><td>3.19e-01</td><td class='good'>ok</td></tr><tr><td>256</td><td>1.0</td><td>random</td><td>3.24e-01</td><td class='good'>ok</td></tr><tr><td>256</td><td>50.0</td><td>random</td><td>1.09e-02</td><td class='good'>ok</td></tr><tr><td>256</td><td>1000.0</td><td>random</td><td>9.89e-02</td><td class='good'>ok</td></tr><tr><td>512</td><td>1.0</td><td>random</td><td>4.61e-02</td><td class='good'>ok</td></tr><tr><td>512</td><td>50.0</td><td>random</td><td>1.53e-02</td><td class='good'>ok</td></tr><tr><td>512</td><td>1000.0</td><td>random</td><td>3.66e-01</td><td class='good'>ok</td></tr><tr><td>1024</td><td>1.0</td><td>random</td><td>2.26e-01</td><td class='good'>ok</td></tr><tr><td>1024</td><td>50.0</td><td>random</td><td>4.96e-01</td><td class='good'>ok</td></tr><tr><td>1024</td><td>1000.0</td><td>random</td><td>6.12e-01</td><td class='good'>ok</td></tr><tr><td>2048</td><td>1.0</td><td>random</td><td>3.10e-01</td><td class='good'>ok</td></tr><tr><td>2048</td><td>50.0</td><td>random</td><td>3.48e-02</td><td class='good'>ok</td></tr><tr><td>2048</td><td>1000.0</td><td>random</td><td>2.92e-01</td><td class='good'>ok</td></tr><tr><td>8</td><td>50.0</td><td>-e1-ish</td><td>3.29e-01</td><td class='good'>ok</td></tr></tbody></table></div>
+          </div>
+          <h4>Performance &amp; per-case memory</h4><p class='sub'>Dual-reference adaptive timing at kappa=100. Each dim has two calibrated sizes (one <code>scipy</code> call &asymp; one <code>numpy</code>-reference call &asymp; ~5&nbsp;s). The candidate is probed at <em>scipy_size</em>; if it is much faster than scipy it is timed at the larger <em>numpy_size</em> (<em>regime</em>=numpy), else at <em>scipy_size</em> (regime=scipy). Because the candidate and the original may be timed at different sizes, the comparable metric is <b>throughput</b> (Msamples/s, orig&nbsp;/&nbsp;sol) and <b>speedup = sol&nbsp;throughput&nbsp;/&nbsp;orig&nbsp;throughput</b>. Per-call ms (mean&nbsp;&plusmn;&nbsp;std over 3 repeats) are shown for reference but are at the row's <em>size</em>; when a size is memory-capped the call is repeated <em>reps</em> times to fill the window. &Delta;RSS = peak resident memory minus the process baseline for one call at the memory-probe size (shown as <code>@N</code> in the last column; capped below the timing <em>size</em> at high dim so the slow original probe stays quick). The per-call output (n&middot;dim&middot;8&nbsp;bytes) is identical across implementations, so &Delta;RSS isolates the extra working set &mdash; e.g. scipy's O(dim&sup2;) rotation matrix and sample copies, which grow with <em>dim</em> (largest at dim&nbsp;2048, negligible at low dim). Fixed import / process-floor differences are not in &Delta;RSS &mdash; see the baseline RSS in the Memory section below. &ldquo;mem&nbsp;saved&rdquo; = orig&nbsp;&Delta;RSS&nbsp;/&nbsp;sol&nbsp;&Delta;RSS.</p><table class='detail'><thead><tr><th>dim</th><th>kappa</th><th>regime</th><th>size</th><th>reps</th><th>orig ms</th><th>sol ms</th><th>throughput</th><th>speedup</th><th>orig &Delta;RSS MB</th><th>sol &Delta;RSS MB</th><th>mem saved</th><th>peak RSS orig/sol MB</th></tr></thead><tbody><tr><td>2<sup>1</sup></td><td>100.0</td><td>scipy</td><td>77,644,572</td><td>1</td><td class='sub'>4241.2 &plusmn; 69</td><td class='sub'>4199.4 &plusmn; 13</td><td>18.307 / 18.490</td><td><span class='good'>1.01&times;</span></td><td>286.2</td><td>171.7</td><td><span class='good'>1.67&times;</span></td><td class='sub'>382 / 207 @7,500,000</td></tr><tr><td>3<sup>2</sup></td><td>100.0</td><td>scipy</td><td>50,193,494</td><td>3</td><td class='sub'>1893.7 &plusmn; 13</td><td class='sub'>1439.7 &plusmn; 15</td><td>26.506 / 34.863</td><td><span class='good'>1.31&times;</span></td><td>534.4</td><td>458.1</td><td><span class='good'>1.17&times;</span></td><td class='sub'>630 / 493 @5,000,000</td></tr><tr><td>8<sup>3</sup></td><td>100.0</td><td>scipy</td><td>22,308,979</td><td>2</td><td class='sub'>3195.6 &plusmn; 76</td><td class='sub'>2942.7 &plusmn; 9</td><td>6.981 / 7.581</td><td><span class='good'>1.09&times;</span></td><td>563.5</td><td>366.4</td><td><span class='good'>1.54&times;</span></td><td class='sub'>659 / 401 @1,875,000</td></tr><tr><td>16<sup>4</sup></td><td>100.0</td><td>scipy</td><td>14,509,839</td><td>2</td><td class='sub'>3349.6 &plusmn; 152</td><td class='sub'>2667.5 &plusmn; 20</td><td>4.332 / 5.439</td><td><span class='good'>1.26&times;</span></td><td>506.7</td><td>296.3</td><td><span class='good'>1.71&times;</span></td><td class='sub'>602 / 331 @937,500</td></tr><tr><td>32<sup>5</sup></td><td>100.0</td><td>scipy</td><td>9,799,319</td><td>2</td><td class='sub'>3927.5 &plusmn; 61</td><td class='sub'>2395.7 &plusmn; 3</td><td>2.495 / 4.090</td><td><span class='good'>1.64&times;</span></td><td>481.1</td><td>262.2</td><td><span class='good'>1.83&times;</span></td><td class='sub'>576 / 297 @468,750</td></tr><tr><td>64<sup>6</sup></td><td>100.0</td><td>scipy</td><td>4,377,684</td><td>2</td><td class='sub'>4684.5 &plusmn; 14</td><td class='sub'>1914.2 &plusmn; 37</td><td>0.934 / 2.287</td><td><span class='good'>2.45&times;</span></td><td>468.3</td><td>251.1</td><td><span class='good'>1.86&times;</span></td><td class='sub'>564 / 286 @234,375</td></tr><tr><td>128<sup>7</sup></td><td>100.0</td><td>numpy</td><td>2,929,687</td><td>2</td><td class='sub'>4819.5 &plusmn; 52</td><td class='sub'>2385.7 &plusmn; 49</td><td>0.230 / 1.228</td><td><span class='good'>5.34&times;</span></td><td>462.7</td><td>237.4</td><td><span class='good'>1.95&times;</span></td><td class='sub'>558 / 272 @117,187</td></tr><tr><td>256<sup>8</sup></td><td>100.0</td><td>numpy</td><td>1,464,843</td><td>2</td><td class='sub'>4933.1 &plusmn; 75</td><td class='sub'>2298.1 &plusmn; 6</td><td>0.048 / 0.637</td><td><span class='good'>13.35&times;</span></td><td>457.7</td><td>233.0</td><td><span class='good'>1.96&times;</span></td><td class='sub'>555 / 268 @58,593</td></tr><tr><td>512<sup>9</sup></td><td>100.0</td><td>numpy</td><td>732,421</td><td>2</td><td class='sub'>4766.4 &plusmn; 13</td><td class='sub'>2306.4 &plusmn; 41</td><td>0.012 / 0.318</td><td><span class='good'>26.12&times;</span></td><td>457.7</td><td>230.8</td><td><span class='good'>1.98&times;</span></td><td class='sub'>568 / 266 @29,296</td></tr><tr><td>1024<sup>10</sup></td><td>100.0</td><td>numpy</td><td>366,210</td><td>2</td><td class='sub'>4905.1 &plusmn; 15</td><td class='sub'>2317.2 &plusmn; 7</td><td>0.002 / 0.158</td><td><span class='good'>66.50&times;</span></td><td>457.8</td><td>229.6</td><td><span class='good'>1.99&times;</span></td><td class='sub'>604 / 265 @14,648</td></tr><tr><td>2048<sup>11</sup></td><td>100.0</td><td>numpy</td><td>183,105</td><td>2</td><td class='sub'>5105.6 &plusmn; 15</td><td class='sub'>2319.8 &plusmn; 13</td><td>0.001 / 0.079</td><td><span class='good'>155.41&times;</span></td><td>457.9</td><td>229.0</td><td><span class='good'>2.00&times;</span></td><td class='sub'>785 / 264 @7,324</td></tr></tbody></table><p class='sub'><sup>1</sup> candidate timed at scipy_size=77,644,572<br><sup>2</sup> candidate timed at scipy_size=50,193,494<br><sup>3</sup> candidate timed at scipy_size=22,308,979<br><sup>4</sup> candidate timed at scipy_size=14,509,839<br><sup>5</sup> candidate timed at scipy_size=9,799,319<br><sup>6</sup> candidate timed at scipy_size=4,377,684<br><sup>7</sup> size capped for memory safety &mdash; candidate timed at numpy_size=2,929,687 (scipy measured at scipy_size=1,109,103); numpy_size capped for memory (2 call(s)/measurement)<br><sup>8</sup> size capped for memory safety &mdash; candidate timed at numpy_size=1,464,843 (scipy measured at scipy_size=235,631); numpy_size capped for memory (2 call(s)/measurement)<br><sup>9</sup> size capped for memory safety &mdash; candidate timed at numpy_size=732,421 (scipy measured at scipy_size=57,947); numpy_size capped for memory (2 call(s)/measurement)<br><sup>10</sup> size capped for memory safety &mdash; candidate timed at numpy_size=366,210 (scipy measured at scipy_size=11,658); numpy_size capped for memory (2 call(s)/measurement)<br><sup>11</sup> size capped for memory safety &mdash; candidate timed at numpy_size=183,105 (scipy measured at scipy_size=2,593); numpy_size capped for memory (2 call(s)/measurement)</p>
+          <h4>Memory (baseline &amp; headline call)</h4><p class='sub'>Headline call: dim=256, kappa=100.0, size=200,000. &ldquo;baseline&rdquo; is the process RSS floor (imports + a tiny warm-up call) before the measured call; &Delta;RSS is peak minus that.</p><table class='detail'><thead><tr><th></th><th>baseline RSS MB</th><th>peak RSS MB</th><th>&Delta;RSS MB</th><th>output MB</th></tr></thead><tbody><tr><td>original</td><td>97.4</td><td>1667.1</td><td>1569.6</td><td>390.6</td></tr><tr><td>solution</td><td>35.1</td><td>835.0</td><td>799.9</td><td>390.6</td></tr></tbody></table>
+          <h4>Agent</h4><table class='detail agent'><tbody><tr><td>model</td><td>claude-fable-5</td></tr><tr><td>harness</td><td>pi</td></tr><tr><td>reasoning effort</td><td>low</td></tr><tr><td>output tokens</td><td>15,985 <span class='sub'>(pi_json)</span></td></tr><tr><td>input tokens</td><td>51</td></tr><tr><td>cache read tokens</td><td>418,580</td></tr><tr><td>cache creation tokens</td><td>28,118</td></tr><tr><td>total cost USD</td><td>$1.570</td></tr><tr><td>num turns</td><td>&mdash;</td></tr><tr><td>assistant messages</td><td>26</td></tr><tr><td>tool calls</td><td>26</td></tr><tr><td>stop reason</td><td>time_budget_exceeded</td></tr><tr><td>reasoning vs tool time</td><td>297s reasoning / 282s tool<br><div class='rbar'><span style='width:51%'></span></div><span class='sub'>51% reasoning</span></td></tr></tbody></table><p class='sub'>Reasoning time is a wall-clock proxy for reasoning effort; total cost &amp; output tokens are the cost-grounded ground truth from the API result event.</p>
+          <details class='src'><summary>solution.py &mdash; 138 lines, sha256 1900cfe9ffe2&hellip;</summary><pre>import math
+import numpy as np
+
+
+def _get_random_state(random_state):
+    if random_state is None:
+        return np.random.mtrand._rand
+    if isinstance(random_state, (int, np.integer)):
+        return np.random.RandomState(random_state)
+    return random_state
+
+
+def _process_parameters(mu, kappa):
+    mu = np.asarray(mu)
+    if mu.ndim &gt; 1:
+        raise ValueError(&quot;&#x27;mu&#x27; must have one-dimensional shape.&quot;)
+    if not np.allclose(np.linalg.norm(mu), 1.):
+        raise ValueError(&quot;&#x27;mu&#x27; must be a unit vector of norm 1.&quot;)
+    if not mu.size &gt; 1:
+        raise ValueError(&quot;&#x27;mu&#x27; must have at least two entries.&quot;)
+    kappa_error_msg = &quot;&#x27;kappa&#x27; must be a positive scalar.&quot;
+    if not np.isscalar(kappa) or kappa &lt; 0:
+        raise ValueError(kappa_error_msg)
+    if float(kappa) == 0.:
+        raise ValueError(&quot;For &#x27;kappa=0&#x27; the von Mises-Fisher distribution &quot;
+                         &quot;becomes the uniform distribution on the sphere &quot;
+                         &quot;surface. Consider using &quot;
+                         &quot;&#x27;scipy.stats.uniform_direction&#x27; instead.&quot;)
+    return mu.size, np.asarray(mu, dtype=np.float64), kappa
+
+
+def _sample_w(dim, kappa, n, rs):
+    &quot;&quot;&quot;Sample the cosine coordinate via Wood&#x27;s rejection algorithm.&quot;&quot;&quot;
+    d = dim - 1
+    sqrt = np.sqrt(4 * kappa ** 2. + d ** 2)
+    b = (-2 * kappa + sqrt) / d
+    if b == 0:
+        b = d / 4 * kappa ** -1. - d ** 3 / 64 * kappa ** -3.
+    node = (1. - b) / (1. + b)
+    correction = (kappa * node + d * (np.log(4) + np.log(b)
+                                      - 2 * np.log1p(b)))
+    out = np.empty(n)
+    n_acc = 0
+    halfd = 0.5 * d
+    while n_acc &lt; n:
+        need = n - n_acc
+        # oversample a bit to reduce number of loop passes
+        m = need if need &lt; 32 else int(need * 1.35) + 16
+        z = rs.beta(halfd, halfd, size=m)
+        w = (1 - (1 + b) * z) / (1 - (1 - b) * z)
+        u = rs.random(m)
+        crit = (kappa * w
+                + d * np.log((1 + b - w + w * b) / (1 + b))
+                - correction) &gt; np.log(u)
+        acc = w[crit]
+        take = min(acc.shape[0], need)
+        out[n_acc:n_acc + take] = acc[:take]
+        n_acc += take
+    return out
+
+
+def rvs(mu=None, kappa=1, size=1, random_state=None):
+    dim, mu, kappa = _process_parameters(mu, kappa)
+    rs = _get_random_state(random_state)
+
+    if size is None:
+        n = 1
+        out_shape = (dim,)
+    elif np.iterable(size):
+        size = tuple(size)
+        n = math.prod(size)
+        out_shape = size + (dim,)
+    else:
+        n = int(size)
+        out_shape = (n, dim)
+
+    if dim == 2:
+        mean_angle = math.atan2(mu[1], mu[0])
+        ang = rs.vonmises(mean_angle, kappa, size=n)
+        samples = np.empty((n, 2))
+        np.cos(ang, out=samples[:, 0])
+        np.sin(ang, out=samples[:, 1])
+        return samples.reshape(out_shape)
+
+    if dim == 3:
+        x = rs.random(n)
+        e = np.exp(-2. * kappa)
+        x *= (1. - e)
+        x += e
+        np.log(x, out=x)
+        x /= kappa
+        x += 1.
+        w = x
+        z = rs.standard_normal(2 * n)
+        n1 = z[:n]
+        n2 = z[n:]
+        r = n1 * n1
+        r += n2 * n2
+        np.sqrt(r, out=r)
+        f = 1. - w * w
+        np.sqrt(f, out=f)
+        f /= r
+        samples = np.empty((n, 3))
+        samples[:, 0] = w
+        np.multiply(n1, f, out=samples[:, 1])
+        np.multiply(n2, f, out=samples[:, 2])
+        del z, n1, n2, r, f, w, x
+    else:
+        w = _sample_w(dim, kappa, n, rs)
+        # generate normals for all columns (col 0 is overwritten with w);
+        # this avoids a temporary copy for the non-contiguous slice
+        if isinstance(rs, np.random.Generator):
+            samples = np.empty((n, dim))
+            rs.standard_normal(out=samples.reshape(-1))
+        else:
+            samples = rs.standard_normal((n, dim))
+        v = samples[:, 1:]
+        norms = np.einsum(&#x27;ij,ij-&gt;i&#x27;, v, v)
+        np.sqrt(norms, out=norms)
+        scale = np.sqrt(1. - w * w)
+        scale /= norms
+        v *= scale[:, None]
+        samples[:, 0] = w
+        del w, scale, norms
+
+    # rotate north pole (1,0,...,0) to mu via Householder reflection
+    e1 = np.zeros(dim)
+    e1[0] = 1.
+    u = mu - e1
+    un = np.dot(u, u)
+    if un &gt; 1e-24:
+        # H x = x - 2 u (u.x)/|u|^2 ; H e1 = mu
+        proj = samples @ u
+        proj *= 2. / un
+        samples -= proj[:, None] * u
+
+    return samples.reshape(out_shape)
+</pre></details>
+          <p class="muted">macOS-26.5.2-arm64-arm-64bit-Mach-O &middot; python 3.14.6
+          </p>
+        </div></td></tr>
+
+        <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
+          <td class="rank">7</td>
           <td class="run"><span class="disc">▶</span> gpt-5-6-sol-low</td>
           <td>openai/gpt-5.6-sol<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -1516,7 +1680,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">7</td>
+          <td class="rank">8</td>
           <td class="run"><span class="disc">▶</span> qwen3-6-pi</td>
           <td>qwen/qwen3.6-35b-a3b<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -1796,7 +1960,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">8</td>
+          <td class="rank">9</td>
           <td class="run"><span class="disc">▶</span> claude-sonnet-5-pi</td>
           <td>claude-sonnet-5<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -2035,7 +2199,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">9</td>
+          <td class="rank">10</td>
           <td class="run"><span class="disc">▶</span> nemotron-pi</td>
           <td>nvidia/nemotron-3-ultra-550b-a55b<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -2313,7 +2477,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">10</td>
+          <td class="rank">11</td>
           <td class="run"><span class="disc">▶</span> gpt-5-6-terra-low</td>
           <td>openai/gpt-5.6-terra<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -2432,7 +2596,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">11</td>
+          <td class="rank">12</td>
           <td class="run"><span class="disc">▶</span> claude-opus-4-8-pi</td>
           <td>claude-opus-4-8<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -2596,7 +2760,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">12</td>
+          <td class="rank">13</td>
           <td class="run"><span class="disc">▶</span> claude-sonnet-4-6-pi</td>
           <td>claude-sonnet-4-6<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -2884,7 +3048,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">13</td>
+          <td class="rank">14</td>
           <td class="run"><span class="disc">▶</span> gpt-5-6-luna-pi</td>
           <td>openai/gpt-5.6-luna<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -3052,7 +3216,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">14</td>
+          <td class="rank">15</td>
           <td class="run"><span class="disc">▶</span> opus-4-8-low</td>
           <td>claude-opus-4-8<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -3183,7 +3347,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">15</td>
+          <td class="rank">16</td>
           <td class="run"><span class="disc">▶</span> sonnet-4-6-low</td>
           <td>claude-sonnet-4-6<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -3372,7 +3536,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">16</td>
+          <td class="rank">17</td>
           <td class="run"><span class="disc">▶</span> gemini-3-5-flash-low</td>
           <td>google/gemini-3.5-flash<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -3586,7 +3750,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">17</td>
+          <td class="rank">18</td>
           <td class="run"><span class="disc">▶</span> claude-haiku-4-5-pi</td>
           <td>claude-haiku-4-5<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -3958,7 +4122,7 @@ def _rotate_samples(samples, mu, dim):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">18</td>
+          <td class="rank">19</td>
           <td class="run"><span class="disc">▶</span> haiku-4-5-low</td>
           <td>claude-haiku-4-5<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -4295,7 +4459,7 @@ def _rvs(dim, mu, kappa, size, random_state):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">19</td>
+          <td class="rank">20</td>
           <td class="run"><span class="disc">▶</span> qwen3-6-low</td>
           <td>qwen/qwen3.6-35b-a3b<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -4488,7 +4652,7 @@ def _rvs_higher(mu, dim, kappa, n_samples, rng):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">20</td>
+          <td class="rank">21</td>
           <td class="run"><span class="disc">▶</span> gemini-3-1-pro-low</td>
           <td>google/gemini-3.1-pro-preview<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -4668,7 +4832,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">21</td>
+          <td class="rank">22</td>
           <td class="run"><span class="disc">▶</span> glm-5-2</td>
           <td>z-ai/glm-5.2<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -4862,7 +5026,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">22</td>
+          <td class="rank">23</td>
           <td class="run"><span class="disc">▶</span> example-householder</td>
           <td>&mdash;</td>
           <td class="yes">pass</td>
@@ -4978,7 +5142,7 @@ def _process_parameters(mu, kappa):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">23</td>
+          <td class="rank">24</td>
           <td class="run"><span class="disc">▶</span> example-torch-hh-inplace</td>
           <td>&mdash;</td>
           <td class="yes">pass</td>
@@ -5172,7 +5336,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">24</td>
+          <td class="rank">25</td>
           <td class="run"><span class="disc">▶</span> example-torch-hh</td>
           <td>&mdash;</td>
           <td class="yes">pass</td>
@@ -5362,7 +5526,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">25</td>
+          <td class="rank">26</td>
           <td class="run"><span class="disc">▶</span> gemini-3-1-pro-pi</td>
           <td>google/gemini-3.1-pro-preview<br><span class='sub'>pi</span></td>
           <td class="yes">pass</td>
@@ -5518,7 +5682,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">26</td>
+          <td class="rank">27</td>
           <td class="run"><span class="disc">▶</span> example-scipy-wrapper</td>
           <td>&mdash;</td>
           <td class="yes">pass</td>
@@ -5552,7 +5716,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">27</td>
+          <td class="rank">28</td>
           <td class="run"><span class="disc">▶</span> example-wrong-gaussian</td>
           <td>&mdash;</td>
           <td class="no">FAIL</td>
@@ -5604,7 +5768,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">28</td>
+          <td class="rank">29</td>
           <td class="run"><span class="disc">▶</span> glm-5-2-low</td>
           <td>z-ai/glm-5.2<br><span class='sub'>pi</span></td>
           <td class="no">FAIL</td>
@@ -5865,7 +6029,7 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">29</td>
+          <td class="rank">30</td>
           <td class="run"><span class="disc">▶</span> nemotron-ultra-low</td>
           <td>nvidia/nemotron-3-ultra-550b-a55b<br><span class='sub'>pi</span></td>
           <td class="no">FAIL</td>
@@ -6145,7 +6309,7 @@ if __name__ == &quot;__main__&quot;:
         </div></td></tr>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
-          <td class="rank">30</td>
+          <td class="rank">31</td>
           <td class="run"><span class="disc">▶</span> sonnet-4-6-100k</td>
           <td>claude-sonnet-4-6</td>
           <td class="no">FAIL</td>
