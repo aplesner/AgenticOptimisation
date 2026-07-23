@@ -1,0 +1,43 @@
+{
+  "source": "full Slurm results on arton10",
+  "n_results": 32,
+  "n_agent_results": 27,
+  "n_correct": 28,
+  "nodes": [
+    "arton10"
+  ],
+  "input_files": [
+    "docs/data/cluster-results/claude-fable-5-low.json",
+    "docs/data/cluster-results/claude-fable-5-pi.json",
+    "docs/data/cluster-results/claude-haiku-4-5-pi.json",
+    "docs/data/cluster-results/claude-opus-4-8-pi.json",
+    "docs/data/cluster-results/claude-sonnet-4-6-pi.json",
+    "docs/data/cluster-results/claude-sonnet-5-pi.json",
+    "docs/data/cluster-results/example-householder.json",
+    "docs/data/cluster-results/example-scipy-wrapper.json",
+    "docs/data/cluster-results/example-torch-hh-inplace.json",
+    "docs/data/cluster-results/example-torch-hh.json",
+    "docs/data/cluster-results/example-wrong-gaussian.json",
+    "docs/data/cluster-results/gemini-3-1-pro-low.json",
+    "docs/data/cluster-results/gemini-3-1-pro-pi.json",
+    "docs/data/cluster-results/gemini-3-5-flash-low.json",
+    "docs/data/cluster-results/gemini-3-5-flash-pi.json",
+    "docs/data/cluster-results/glm-5-2-low.json",
+    "docs/data/cluster-results/glm-5-2.json",
+    "docs/data/cluster-results/gpt-5-6-luna-pi.json",
+    "docs/data/cluster-results/gpt-5-6-sol-low.json",
+    "docs/data/cluster-results/gpt-5-6-sol-pi.json",
+    "docs/data/cluster-results/gpt-5-6-terra-low.json",
+    "docs/data/cluster-results/gpt-5-6-terra-pi.json",
+    "docs/data/cluster-results/haiku-4-5-low.json",
+    "docs/data/cluster-results/nemotron-nano-pi.json",
+    "docs/data/cluster-results/nemotron-pi.json",
+    "docs/data/cluster-results/nemotron-ultra-low.json",
+    "docs/data/cluster-results/opus-4-8-low.json",
+    "docs/data/cluster-results/qwen3-6-cline.json",
+    "docs/data/cluster-results/qwen3-6-low.json",
+    "docs/data/cluster-results/qwen3-6-pi.json",
+    "docs/data/cluster-results/sonnet-4-6-low.json",
+    "docs/data/cluster-results/sonnet-5-100k.json"
+  ]
+}

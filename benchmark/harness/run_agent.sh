@@ -35,6 +35,7 @@ MODEL=${2:-${MODEL:-}}
 [[ -n "$RUN_NAME" ]] || { echo "usage: run_agent.sh <run-name> [model]   (or set RUN_NAME / CONFIG)" >&2; exit 1; }
 
 HARNESS=${HARNESS:-claude-code}
+TASK=${TASK:-rvs}
 PROVIDER=${PROVIDER:-}
 EFFORT=${EFFORT:-}
 MAX_TOKENS=${MAX_TOKENS:-1000000}
@@ -46,12 +47,15 @@ CPUS=${CPUS:-4}
 ENGINE=${ENGINE:-podman}
 IMG=${IMG:-agentic-opt-bench}
 
-echo "config: run=$RUN_NAME harness=$HARNESS model=${MODEL:-<default>} provider=${PROVIDER:-<unset>} effort=${EFFORT:-<model-default>} tokens=$MAX_TOKENS seconds=$MAX_SECONDS grace=${GRACE_SECONDS:-<default>} sandbox=$SANDBOX mem=$MEMORY cpus=$CPUS engine=$ENGINE"
+echo "config: run=$RUN_NAME task=$TASK harness=$HARNESS model=${MODEL:-<default>} provider=${PROVIDER:-<unset>} effort=${EFFORT:-<model-default>} tokens=$MAX_TOKENS seconds=$MAX_SECONDS grace=${GRACE_SECONDS:-<default>} sandbox=$SANDBOX mem=$MEMORY cpus=$CPUS engine=$ENGINE"
 
 BENCH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$BENCH/.." && pwd)"
 RUN_DIR="$BENCH/runs/$RUN_NAME"
 WS="$RUN_DIR/workspace"
+
+PROMPT_SRC="$BENCH/task/$TASK/PROMPT.md"
+[[ -f "$PROMPT_SRC" ]] || { echo "error: unknown TASK '$TASK' — no prompt at $PROMPT_SRC (expected one of: rvs logpdf pdf entropy fit)" >&2; exit 1; }
 
 if [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" \
    && -z "${OPENAI_API_KEY:-}" && -z "${OPENROUTER_API_KEY:-}" && -z "${ZHIPUAI_API_KEY:-}" ]]; then
@@ -64,7 +68,7 @@ fi
 
 mkdir -p "$WS"
 cp "$REPO/original/multivariate.py" "$WS/multivariate.py"
-cp "$BENCH/task/PROMPT.md" "$WS/PROMPT.md"
+cp "$PROMPT_SRC" "$WS/PROMPT.md"
 
 if [[ "$SANDBOX" == "container" ]]; then
     echo "== [1/2] building image =="
@@ -113,10 +117,10 @@ else
     exit 1
 fi
 
-python3 - "$RUN_DIR/run_meta.json" "$RUN_NAME" "$HARNESS" "${MODEL:-}" "${EFFORT:-}" "${PROVIDER:-}" "$MAX_TOKENS" "$MAX_SECONDS" "$SANDBOX" "$REPO" <<'PYEOF'
+python3 - "$RUN_DIR/run_meta.json" "$RUN_NAME" "$HARNESS" "${MODEL:-}" "${EFFORT:-}" "${PROVIDER:-}" "$MAX_TOKENS" "$MAX_SECONDS" "$SANDBOX" "$REPO" "$TASK" <<'PYEOF'
 import json, subprocess, sys, datetime
 
-out, run_name, harness, model, effort, provider, max_tokens, max_seconds, sandbox, repo = sys.argv[1:11]
+out, run_name, harness, model, effort, provider, max_tokens, max_seconds, sandbox, repo, task = sys.argv[1:12]
 try:
     git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, cwd=repo).strip()
 except Exception:
@@ -124,6 +128,7 @@ except Exception:
 
 meta = {
     "run_name": run_name,
+    "task": task,
     "harness": harness,
     "model": model or None,
     "effort": effort or None,

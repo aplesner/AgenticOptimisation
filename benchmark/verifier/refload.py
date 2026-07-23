@@ -45,6 +45,37 @@ def load_solution(path):
     return mod.rvs
 
 
+def load_original_attr(path, attr):
+    """Return an arbitrary attribute (e.g. ``logpdf``, ``pdf``, ``entropy``,
+    ``fit``) off the ``vonmises_fisher`` frozen-gen instance in the pinned
+    file, loaded the same way as ``load_original``."""
+    import scipy.stats  # noqa: F401  -- initialise parent package for relative imports
+
+    spec = importlib.util.spec_from_file_location(
+        "scipy.stats._multivariate_original", path)
+    mod = importlib.util.module_from_spec(spec)
+    mod.__package__ = "scipy.stats"
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return getattr(mod.vonmises_fisher, attr)
+
+
+def load_solution_fn(path, name):
+    """Return the top-level callable `name` from the agent's solution.py,
+    loaded in isolation (like ``load_solution``, but for any function name)."""
+    tmpdir = tempfile.mkdtemp(prefix="solution_")
+    dest = os.path.join(tmpdir, "solution.py")
+    shutil.copyfile(path, dest)
+    spec = importlib.util.spec_from_file_location("solution", dest)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["solution"] = mod
+    spec.loader.exec_module(mod)
+    if not hasattr(mod, name) or not callable(getattr(mod, name)):
+        raise AttributeError(
+            f"solution.py must define a top-level callable `{name}`")
+    return getattr(mod, name)
+
+
 def load_reference_numpy(path=None):
     """Load the numpy Householder reference used only for size calibration.
 

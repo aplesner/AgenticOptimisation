@@ -30,7 +30,21 @@ WS="$RUN_DIR/workspace"
 [[ -f "$WS/solution.py" ]] || { echo "error: $WS/solution.py not found — agent phase did not produce a solution" >&2; exit 1; }
 [[ -f "$WS/agent_stats.json" ]] || { echo "error: $WS/agent_stats.json not found — agent phase did not produce stats" >&2; exit 1; }
 
-echo "config: run=$RUN_NAME mem=$MEMORY cpus=$CPUS engine=$ENGINE"
+# Which task was this run for? Precedence: TASK env > run_meta.json > default rvs.
+if [[ -z "${TASK:-}" && -f "$RUN_DIR/run_meta.json" ]]; then
+    TASK=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("task") or "rvs")' "$RUN_DIR/run_meta.json" 2>/dev/null || echo rvs)
+fi
+TASK=${TASK:-rvs}
+case "$TASK" in
+    rvs)     VERIFIER="verify.py" ;;
+    logpdf)  VERIFIER="verify_logpdf.py" ;;
+    pdf)     VERIFIER="verify_pdf.py" ;;
+    entropy) VERIFIER="verify_entropy.py" ;;
+    fit)     VERIFIER="verify_fit.py" ;;
+    *) echo "error: unknown TASK '$TASK' (expected: rvs logpdf pdf entropy fit)" >&2; exit 1 ;;
+esac
+
+echo "config: run=$RUN_NAME task=$TASK verifier=$VERIFIER mem=$MEMORY cpus=$CPUS engine=$ENGINE"
 
 if ! "$ENGINE" image inspect "$IMG" >/dev/null 2>&1; then
     echo "== [0/2] building image (not found locally) =="
@@ -44,7 +58,7 @@ echo "== [1/2] verifier phase (offline container) =="
     -v "$WS":/workspace:ro \
     -v "$RUN_DIR":/out \
     "$IMG" \
-    timeout 3600 python3 /bench/verifier/verify.py \
+    timeout 3600 python3 "/bench/verifier/$VERIFIER" \
         --solution /workspace/solution.py \
         --original /bench/original/multivariate.py \
         --agent-stats /workspace/agent_stats.json \

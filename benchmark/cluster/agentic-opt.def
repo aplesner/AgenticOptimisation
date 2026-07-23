@@ -1,0 +1,14 @@
+Bootstrap: docker
+From: python:3.12-slim
+
+%labels
+    org.opencontainers.image.title Agentic optimisation verifier base
+    org.opencontainers.image.description Python 3.12 base; pinned scientific packages are installed in the adjacent read-only site-packages layer by build_image_job.sh
+
+%environment
+    export PYTHONNOUSERSITE=1
+    export PYTHONUNBUFFERED=1
+    export MPLBACKEND=Agg
+
+%test
+    python3 --version

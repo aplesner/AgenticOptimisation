@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""Render the leaderboard from result JSONs as a self-contained HTML page.
+"""Render the COMBINED multi-task leaderboard from result JSONs as a
+self-contained HTML page.
 
 Usage: leaderboard.py [results_dir] [out.html]
   results_dir  directory of *.json results (default: ./results next to this file)
   out.html     output path (default: ../LEADERBOARD.html)
+
+Each result JSON carries a top-level "task" in {rvs,logpdf,pdf,entropy,fit}.
+Results without that field default to task="rvs" (back-compat with the
+original single-task results). Rows are grouped by MODEL IDENTITY so each
+model appears once, with one speedup column per task and a combined
+(geomean-of-per-task-speedups) score.
 """
 
 import glob
 import html
 import json
+import math
 import os
+import re
 import sys
+
+TASKS = ["rvs", "logpdf", "pdf", "entropy", "fit"]
+TASK_SET = set(TASKS)
+# Retain these result JSONs for provenance, but omit them from the published
+# leaderboard. CPU-Torch framework overhead makes them a distracting baseline
+# for this NumPy/SciPy optimization task.
+PUBLICATION_EXCLUDED_RUNS = {"example-torch-hh", "example-torch-hh-inplace"}
 
 
 def esc(x):
@@ -119,25 +135,23 @@ def perf_detail(result):
             f"<td class='sub'>{peak_cell}</td></tr>"
         )
     notes_html = ("<p class='sub'>" + "<br>".join(notes) + "</p>") if notes else ""
+    note0 = perf[0].get("note") if perf else None
+    throughput_label = esc(note0) if note0 else "throughput (orig / sol)"
     return (
-        "<p class='sub'>Dual-reference adaptive timing at kappa=100. Each dim has two "
+        "<p class='sub'>Dual-reference adaptive timing. Each dim has two "
         "calibrated sizes (one <code>scipy</code> call &asymp; one <code>numpy</code>-reference "
         "call &asymp; ~5&nbsp;s). The candidate is probed at <em>scipy_size</em>; if it is much "
         "faster than scipy it is timed at the larger <em>numpy_size</em> (<em>regime</em>=numpy), "
         "else at <em>scipy_size</em> (regime=scipy). Because the candidate and the original may be "
-        "timed at different sizes, the comparable metric is <b>throughput</b> (Msamples/s, "
-        "orig&nbsp;/&nbsp;sol) and <b>speedup = sol&nbsp;throughput&nbsp;/&nbsp;orig&nbsp;throughput</b>. "
+        "timed at different sizes, the comparable metric is <b>throughput</b> (millions of "
+        f"{throughput_label}, orig&nbsp;/&nbsp;sol) and "
+        "<b>speedup = sol&nbsp;throughput&nbsp;/&nbsp;orig&nbsp;throughput</b>. "
         "Per-call ms (mean&nbsp;&plusmn;&nbsp;std over 3 repeats) are shown for reference but are at "
         "the row's <em>size</em>; when a size is memory-capped the call is repeated <em>reps</em> "
         "times to fill the window. &Delta;RSS = peak resident memory minus the process baseline for "
         "one call at the memory-probe size (shown as <code>@N</code> in the last column; capped below "
-        "the timing <em>size</em> at high dim so the slow original probe stays quick). The per-call "
-        "output (n&middot;dim&middot;8&nbsp;bytes) is identical across implementations, so &Delta;RSS "
-        "isolates the extra working set &mdash; e.g. scipy's O(dim&sup2;) rotation matrix and sample "
-        "copies, which grow with <em>dim</em> (largest at dim&nbsp;2048, negligible at low dim). "
-        "Fixed import / process-floor differences are not in &Delta;RSS &mdash; see the baseline RSS "
-        "in the Memory section below. &ldquo;mem&nbsp;saved&rdquo; = "
-        "orig&nbsp;&Delta;RSS&nbsp;/&nbsp;sol&nbsp;&Delta;RSS.</p>"
+        "the timing <em>size</em> at high dim so the slow original probe stays quick). "
+        "&ldquo;mem&nbsp;saved&rdquo; = orig&nbsp;&Delta;RSS&nbsp;/&nbsp;sol&nbsp;&Delta;RSS.</p>"
         "<table class='detail'><thead><tr>"
         "<th>dim</th><th>kappa</th><th>regime</th><th>size</th><th>reps</th>"
         "<th>orig ms</th><th>sol ms</th><th>throughput</th><th>speedup</th>"
@@ -183,18 +197,22 @@ def MEM_LABEL(o, s):
 
 
 def dist_detail(result):
-    dist = result.get("distribution")
+    dist = result.get("distribution") or result.get("correctness")
     if not dist:
         return ""
     rows = ""
     for c in dist:
         pvals = c.get("ks_pvalues_retry", c.get("ks_pvalues", []))
-        minp = min(pvals) if pvals else float("nan")
         status = "ok" if c.get("ok") else "FAIL"
         cls = "good" if c.get("ok") else "bad"
         extra = f" &mdash; {esc(c['error'])}" if "error" in c else ""
-        rows += (f"<tr><td>{c['dim']}</td><td>{c['kappa']}</td><td>{esc(c.get('mu',''))}</td>"
-                 f"<td>{minp:.2e}</td><td class='{cls}'>{status}{extra}</td></tr>")
+        if pvals:
+            minp = min(pvals)
+            pcell = f"{minp:.2e}"
+        else:
+            pcell = "&mdash;"
+        rows += (f"<tr><td>{c.get('dim','')}</td><td>{c.get('kappa','')}</td><td>{esc(c.get('mu',''))}</td>"
+                 f"<td>{pcell}</td><td class='{cls}'>{status}{extra}</td></tr>")
     return (
         "<table class='detail'><thead><tr><th>dim</th><th>kappa</th><th>mu</th>"
         "<th>min KS p</th><th>status</th></tr></thead>"
@@ -286,67 +304,158 @@ def solution_detail(result):
     )
 
 
-def render(rows):
-    body = []
-    for i, r in enumerate(rows, 1):
-        agent = r.get("agent", {})
-        correct = r.get("correct", False)
-        score = r.get("score_geomean_speedup")
-        invalid = r.get("score_geomean_speedup_invalid")
-        if correct and score is not None:
-            speedup = f"<span class='score good'>{score:.2f}&times;</span>"
-        elif invalid is not None:
-            speedup = f"<span class='score invalid'>{invalid:.2f}&times; (invalid)</span>"
+# ---------------------------------------------------------------------------
+# Model-identity grouping
+# ---------------------------------------------------------------------------
+
+_TASK_SUFFIX_RE = re.compile(r"__(?:" + "|".join(TASKS) + r")$")
+
+
+def normalize_task(result):
+    """Result's task, defaulting missing/unknown values to 'rvs' (back-compat)."""
+    task = result.get("task")
+    if task in TASK_SET:
+        return task
+    if task is not None:
+        print(f"warning: unknown task {task!r} in run {result.get('run')!r}, treating as rvs",
+              file=sys.stderr)
+    return "rvs"
+
+
+def identity_of(result):
+    """Model identity = (agent.model, agent.harness, agent.reasoning_effort)
+    when the agent block (with a model name) is present; otherwise fall back
+    to the run name with any trailing __<task> suffix stripped. Robust to a
+    missing/partial `agent` block."""
+    agent = result.get("agent") or {}
+    model = agent.get("model")
+    if model:
+        return ("agent", model, agent.get("harness"), agent.get("reasoning_effort"))
+    run = result.get("run") or "?"
+    stripped = _TASK_SUFFIX_RE.sub("", run)
+    return ("run", stripped)
+
+
+def group_results(rows):
+    """Group flat result rows by model identity. Returns a list of group
+    dicts: {identity, label(model,harness,effort), tasks: {task: result},
+    combined: float|None}."""
+    groups = {}
+    order = {}
+    for idx, r in enumerate(rows):
+        task = normalize_task(r)
+        ident = identity_of(r)
+        g = groups.setdefault(ident, {"identity": ident, "tasks": {}})
+        order.setdefault(ident, idx)
+        existing = g["tasks"].get(task)
+        if existing is None or (r.get("timestamp") or "") >= (existing.get("timestamp") or ""):
+            g["tasks"][task] = r
+
+    out = []
+    for ident, g in groups.items():
+        if ident[0] == "agent":
+            _, model, harness, effort = ident
         else:
-            speedup = "&mdash;"
-        mem_main, mem_sub = mem_cell(r)
-        wall = agent.get("wall_seconds")
-        tokens = agent.get("output_tokens")
-        cost = agent.get("total_cost_usd")
-        frac = agent.get("reasoning_fraction")
-        harness = agent.get("harness")
-        model_cell = esc(agent['model']) if agent.get('model') else '&mdash;'
-        if harness:
-            model_cell += f"<br><span class='sub'>{esc(harness)}</span>"
-        stop = agent.get("stop_reason")
-        stop_badge = f"<span class='stop {esc(stop)}'>{esc(stop)}</span>" if stop else ""
-        cost_cell = f"${cost:,.2f}" if isinstance(cost, (int, float)) else "&mdash;"
-        frac_cell = f"{frac * 100:.0f}%" if isinstance(frac, (int, float)) else "&mdash;"
+            _, model = ident
+            harness, effort = None, None
+        g["label"] = {"model": model, "harness": harness, "reasoning_effort": effort}
+
+        vals = [
+            r["score_geomean_speedup"]
+            for r in g["tasks"].values()
+            if r.get("correct") and r.get("score_geomean_speedup") is not None
+        ]
+        g["combined"] = (
+            math.exp(sum(math.log(v) for v in vals) / len(vals)) if vals else None
+        )
+        g["any_correct"] = any(r.get("correct") for r in g["tasks"].values())
+        g["_order"] = order[ident]
+        out.append(g)
+    return out
+
+
+def task_speedup_cell(result):
+    if result is None:
+        return "&mdash;"
+    correct = result.get("correct", False)
+    score = result.get("score_geomean_speedup")
+    invalid = result.get("score_geomean_speedup_invalid")
+    if correct and score is not None:
+        return f"<span class='score good'>{score:.2f}&times;</span>"
+    if invalid is not None:
+        return f"<span class='score invalid'>{invalid:.2f}&times; (invalid)</span>"
+    return "<span class='score bad'>FAIL</span>"
+
+
+def task_detail_block(task, result):
+    agent = result.get("agent") or {}
+    wall = agent.get("wall_seconds")
+    mem_main, mem_sub = mem_cell(result)
+    correct = result.get("correct", False)
+    return f"""
+    <div class="task-block">
+      <h3>{esc(task)}
+        <span class="{'yes' if correct else 'no'}">{'pass' if correct else 'FAIL'}</span>
+        <span class="sub">&mdash; run {esc(result.get('run', '?'))}
+        {(' &middot; ' + esc((result.get('timestamp') or '')[:10])) if result.get('timestamp') else ''}
+        {(' &middot; wall ' + f'{wall:.0f}s') if wall is not None else ''}
+        {(' &middot; mem ' + mem_main) if mem_main != '&mdash;' else ''}</span>
+      </h3>
+      <div class="detail-cols">
+        <div><h4>Interface</h4>{iface_detail(result) or '<p class="muted">n/a</p>'}</div>
+        <div><h4>Correctness</h4>{dist_detail(result) or '<p class="muted">n/a</p>'}</div>
+      </div>
+      <h4>Performance &amp; per-case memory</h4>{perf_detail(result) or '<p class="muted">n/a</p>'}
+      <h4>Memory (baseline &amp; headline call)</h4>{memory_detail(result) or '<p class="muted">n/a</p>'}
+      <h4>Agent</h4>{agent_detail(result) or '<p class="muted">n/a</p>'}
+      {solution_detail(result)}
+      <p class="muted">{esc(result.get('platform', ''))} &middot; python {esc(result.get('python', ''))}
+      {(' &middot; ' + esc(result['error'])) if result.get('error') else ''}</p>
+    </div>"""
+
+
+def render(groups):
+    ncols = 2 + len(TASKS) + 1  # rank, model, per-task, combined
+    body = []
+    for i, g in enumerate(groups, 1):
+        label = g["label"]
+        tasks = g["tasks"]
+        combined = g["combined"]
+
+        model_name = label["model"] or "?"
+        sub_bits = [b for b in (label.get("harness"), label.get("reasoning_effort")) if b]
+        sub = f"<br><span class='sub'>{' &middot; '.join(esc(b) for b in sub_bits)}</span>" if sub_bits else ""
+
+        task_cells = "".join(
+            f"<td class='num'>{task_speedup_cell(tasks.get(t))}</td>" for t in TASKS
+        )
+        combined_cell = (f"<span class='score good'>{combined:.2f}&times;</span>"
+                          if combined is not None else "&mdash;")
 
         summary = f"""
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">{i}</td>
-          <td class="run"><span class="disc">▶</span> {esc(r.get('run','?'))}</td>
-          <td>{model_cell}</td>
-          <td class="{'yes' if correct else 'no'}">{'pass' if correct else 'FAIL'}</td>
-          <td class="num">{speedup}</td>
-          <td class="mem">{mem_main}<br><span class="sub">{mem_sub}</span></td>
-          <td class="num">{f'{tokens:,}' if tokens is not None else '&mdash;'}</td>
-          <td class="num">{cost_cell}</td>
-          <td class="num">{frac_cell}</td>
-          <td class="num">{f'{wall:.0f}s' if wall is not None else '&mdash;'}</td>
-          <td>{stop_badge}</td>
-          <td>{esc((r.get('timestamp') or '')[:10])}</td>
+          <td class="run"><span class="disc">▶</span> {esc(model_name)}{sub}</td>
+          {task_cells}
+          <td class="num">{combined_cell}</td>
         </tr>"""
+
+        blocks = "".join(task_detail_block(t, tasks[t]) for t in TASKS if t in tasks)
         detail = f"""
-        <tr class="detail-row"><td colspan="12"><div class="detail-wrap">
-          <div class="detail-cols">
-            <div><h4>Interface</h4>{iface_detail(r) or '<p class="muted">n/a</p>'}</div>
-            <div><h4>Distribution (KS)</h4>{dist_detail(r) or '<p class="muted">n/a</p>'}</div>
-          </div>
-          <h4>Performance &amp; per-case memory</h4>{perf_detail(r) or '<p class="muted">n/a</p>'}
-          <h4>Memory (baseline &amp; headline call)</h4>{memory_detail(r) or '<p class="muted">n/a</p>'}
-          <h4>Agent</h4>{agent_detail(r) or '<p class="muted">n/a</p>'}
-          {solution_detail(r)}
-          <p class="muted">{esc(r.get('platform',''))} &middot; python {esc(r.get('python',''))}
-          {(' &middot; ' + esc(r['error'])) if r.get('error') else ''}</p>
+        <tr class="detail-row"><td colspan="{ncols}"><div class="detail-wrap">
+          {blocks}
         </div></td></tr>"""
         body.append(summary + detail)
 
-    if not rows:
-        body.append('<tr><td colspan="12" class="muted">no runs yet</td></tr>')
+    if not groups:
+        body.append(f'<tr><td colspan="{ncols}" class="muted">no runs yet</td></tr>')
 
-    return TEMPLATE.replace("__ROWS__", "\n".join(body))
+    task_headers = "".join(f"<th>{esc(t)}</th>" for t in TASKS)
+    header_row = f"<th>#</th><th>model</th>{task_headers}<th>combined</th>"
+
+    return (TEMPLATE
+            .replace("__ROWS__", "\n".join(body))
+            .replace("__HEADER__", header_row))
 
 
 TEMPLATE = """<!doctype html>
@@ -354,7 +463,7 @@ TEMPLATE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vMF rvs optimisation — leaderboard</title>
+<title>vMF optimisation — combined leaderboard</title>
 <style>
   :root {
     --bg: #ffffff; --fg: #1a1a1a; --muted: #6b7280; --line: #e5e7eb;
@@ -373,11 +482,11 @@ TEMPLATE = """<!doctype html>
     margin: 0; padding: 2rem 1.25rem 4rem; background: var(--bg); color: var(--fg);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
-  .wrap { max-width: 1100px; margin: 0 auto; }
+  .wrap { max-width: 1200px; margin: 0 auto; }
   h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-  .lede { color: var(--muted); margin: 0 0 1.5rem; max-width: 70ch; }
+  .lede { color: var(--muted); margin: 0 0 1.5rem; max-width: 78ch; }
   .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
-  table.board { width: 100%; border-collapse: collapse; min-width: 820px; }
+  table.board { width: 100%; border-collapse: collapse; min-width: 900px; }
   .board thead th {
     text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em;
     color: var(--muted); padding: .7rem .8rem; border-bottom: 1px solid var(--line);
@@ -392,9 +501,10 @@ TEMPLATE = """<!doctype html>
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .score { font-weight: 700; }
   .score.good { color: var(--good); }
+  .score.bad { color: var(--bad); }
   .score.invalid { color: var(--warn); text-decoration: line-through; }
-  td.yes { color: var(--good); font-weight: 600; }
-  td.no { color: var(--bad); font-weight: 700; }
+  td.yes, span.yes { color: var(--good); font-weight: 600; }
+  td.no, span.no { color: var(--bad); font-weight: 700; }
   .mem .sub, .sub { color: var(--muted); font-size: .8rem; }
   .stop { font-size: .72rem; padding: .1rem .45rem; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
   .stop.completed { color: var(--good); }
@@ -403,6 +513,9 @@ TEMPLATE = """<!doctype html>
   .detail-row.open { display: table-row; }
   .summary:has(+ .detail-row.open) .disc { transform: rotate(90deg); }
   .detail-wrap { padding: .5rem .25rem 1rem; }
+  .task-block { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  .task-block:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+  .task-block h3 { margin: 0 0 .5rem; font-size: 1rem; text-transform: capitalize; }
   .detail-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
   @media (max-width: 720px) { .detail-cols { grid-template-columns: 1fr; } }
   .detail-wrap h4 { margin: 1rem 0 .4rem; font-size: .85rem; }
@@ -430,26 +543,28 @@ TEMPLATE = """<!doctype html>
 </head>
 <body>
 <div class="wrap">
-  <h1>von Mises&ndash;Fisher <code>rvs</code> optimisation</h1>
-  <p class="lede">Score = geometric-mean <b>throughput speedup</b> vs. the original scipy implementation
-  across the dim grid (kappa=100) &mdash; valid only when every interface and distribution
-  (Kolmogorov&ndash;Smirnov) check passes. Sizes are dual-reference adaptive (~5&nbsp;s per call:
-  scipy_size, or the larger numpy_size for candidates much faster than scipy), so speedup is measured as
-  a size-independent throughput ratio. Memory = peak RSS growth of one dim=256, size=200k call. Click a
-  row for per-case detail.</p>
+  <h1>von Mises&ndash;Fisher optimisation &mdash; combined leaderboard</h1>
+  <p class="lede">One row per model. Each task column (rvs, logpdf, pdf, entropy, fit) shows that
+  model's geometric-mean <b>throughput speedup</b> vs. the original scipy implementation &mdash;
+  valid only when every interface and correctness check passes for that task; an em&ndash;dash means
+  no result exists yet for that task, <b>FAIL</b> means a result exists but did not pass. The
+  <b>combined</b> column is the geometric mean of the model's available, correct per-task speedups,
+  and rows are sorted by that combined score (models with at least one correct task first). Click a
+  row to expand per-task detail (interface, correctness, performance, memory, agent stats, solution
+  source).</p>
   <div class="table-scroll">
   <table class="board">
     <thead><tr>
-      <th>#</th><th>run</th><th>model</th><th>correct</th><th>speedup</th>
-      <th>memory</th><th>output tokens</th><th>cost</th><th>reasoning %</th>
-      <th>agent time</th><th>stop</th><th>date</th>
+      __HEADER__
     </tr></thead>
     <tbody>
 __ROWS__
     </tbody>
   </table>
   </div>
-  <footer>Generated by <code>benchmark/leaderboard.py</code>. Rows sorted by correctness, then speedup.</footer>
+  <footer>Generated by <code>benchmark/leaderboard.py</code>. Rows grouped by model identity
+  (agent.model + harness + reasoning_effort, falling back to the run name with any
+  <code>__&lt;task&gt;</code> suffix stripped) and sorted by combined score, correct-first.</footer>
 </div>
 </body>
 </html>
@@ -465,17 +580,23 @@ def main():
     for path in sorted(glob.glob(os.path.join(results_dir, "*.json"))):
         try:
             with open(path) as f:
-                rows.append(json.load(f))
+                result = json.load(f)
+            if result.get("run") not in PUBLICATION_EXCLUDED_RUNS:
+                rows.append(result)
         except Exception as e:
             print(f"skipped {path}: {e}", file=sys.stderr)
 
-    rows.sort(key=lambda r: (r.get("correct", False),
-                             r.get("score_geomean_speedup") or 0.0),
-              reverse=True)
+    groups = group_results(rows)
+    groups.sort(key=lambda g: g["_order"])  # stable tie-break: first-seen order
+    groups.sort(key=lambda g: (g["any_correct"], g["combined"] or 0.0), reverse=True)
 
+    # Submitted source is embedded in <pre> blocks and may contain trailing
+    # spaces. Strip them from the generated artifact so diff checks stay clean.
+    rendered = "\n".join(line.rstrip() for line in render(groups).splitlines()) + "\n"
     with open(out_path, "w") as f:
-        f.write(render(rows))
-    print(f"wrote {out_path} ({len(rows)} run{'s' if len(rows) != 1 else ''})")
+        f.write(rendered)
+    print(f"wrote {out_path} ({len(rows)} result{'s' if len(rows) != 1 else ''}, "
+          f"{len(groups)} model{'s' if len(groups) != 1 else ''})")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,3 @@
+# Match the benchmark image used to generate the submissions.
+numpy==2.4.1
+scipy==1.18.0

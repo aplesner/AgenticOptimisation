@@ -1,3 +1,4 @@
 benchmark/runs/
 __pycache__/
 *.pyc
+benchmark/cluster/.last-job

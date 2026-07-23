@@ -26,6 +26,7 @@ benchmark/
                              shipped run bundle + copy result + rebuild leaderboard
   harness/run.sh             back-compat all-in-one convenience: run_agent.sh then
                              run_verify.sh on one machine
+  cluster/                   tik42x rsync + Apptainer + sequential Slurm-array workflow
   harness/agent_runner.py    drives the selected harness (claude-code, codex, ...) and
                              enforces the token/wall-clock budgets
   verifier/verify.py         interface + KS equivalence + timing + memory
@@ -54,10 +55,13 @@ background load). By default nothing is benchmarked locally:
    leaderboard.
 
 `run_local.sh` runs several configs' agent phases in parallel locally (capped
-by `PARALLEL`, default 3), so you can queue up a batch before shipping them
-all with one `upload.sh` call. `run.sh` remains as a back-compat, all-in-one
-convenience that runs `run_agent.sh` then `run_verify.sh` on a single machine
-(handy for local smoke tests where cluster-grade timing isn't the point).
+by `PARALLEL`, default 3), so you can queue up a batch before shipping them.
+For the configured ETH cluster, `benchmark/cluster/submit.sh --all` synchronizes
+minimal run bundles to `net_scratch` and submits a sequential array on one
+fixed arton CPU node; see [cluster/README.md](cluster/README.md). `run.sh`
+remains as a back-compat, all-in-one convenience that runs `run_agent.sh` then
+`run_verify.sh` on a single machine (handy for local smoke tests where
+cluster-grade timing isn't the point).
 
 Requirements: podman (or docker: `ENGINE=docker`) and a credential for
 whichever harness/provider you're using (see the matrix below).

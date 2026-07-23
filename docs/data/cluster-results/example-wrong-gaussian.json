@@ -1,0 +1,1149 @@
+{
+  "run": "example-wrong-gaussian",
+  "timestamp": "2026-07-20T10:23:26+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-50-amd64-x86_64-with-glibc2.41",
+  "correct": false,
+  "score_geomean_speedup": null,
+  "solution_source": "\"\"\"Wrong solution: normalized Gaussian around kappa*mu (not vMF).\n\nLooks plausible (unit vectors concentrated around mu) but has the wrong\ndistribution; the verifier's KS tests must catch this.\n\"\"\"\nimport numpy as np\nfrom scipy._lib._util import check_random_state\n\n\ndef rvs(mu=None, kappa=1, size=1, random_state=None):\n    mu = np.asarray(mu, dtype=float)\n    if mu.ndim != 1 or not np.isclose(np.linalg.norm(mu), 1.0):\n        raise ValueError(\"mu must be a unit vector\")\n    if kappa <= 0:\n        raise ValueError(\"kappa must be positive\")\n    rng = check_random_state(random_state)\n    dim = mu.shape[0]\n    if size is None:\n        shape = (dim,)\n    elif np.iterable(size):\n        shape = tuple(size) + (dim,)\n    else:\n        shape = (size, dim)\n    x = rng.standard_normal(shape) + kappa * mu\n    return x / np.linalg.norm(x, axis=-1, keepdims=True)\n",
+  "solution_sha256": "b529d4d4ffac260469869a4782c5d4d677069cdbb6ad783226e6a94a2291f238",
+  "interface": [
+    {
+      "name": "output shapes (int, 1, None, tuple)",
+      "ok": true
+    },
+    {
+      "name": "float64 dtype",
+      "ok": true
+    },
+    {
+      "name": "samples are unit vectors",
+      "ok": true
+    },
+    {
+      "name": "deterministic given a seed (Generator and int)",
+      "ok": true
+    },
+    {
+      "name": "consecutive calls on one Generator differ",
+      "ok": true
+    },
+    {
+      "name": "rejects non-unit mu and kappa <= 0",
+      "ok": true
+    }
+  ],
+  "distribution": [
+    {
+      "dim": 2,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 2,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 2,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 3,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 3,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 3,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 4,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 4,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 4,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 8,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 8,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 8,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 32,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 32,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 32,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 128,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.000123,
+        0.657311
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        2e-06
+      ],
+      "ok": false
+    },
+    {
+      "dim": 128,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 128,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 256,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        1e-06,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        6e-05,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 256,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 256,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 512,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.069696,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.050888
+      ],
+      "ok": false
+    },
+    {
+      "dim": 512,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 512,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 1024,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 8000,
+      "ks_pvalues": [
+        0.0,
+        0.081518,
+        0.099251
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.023746,
+        2.2e-05
+      ],
+      "ok": false
+    },
+    {
+      "dim": 1024,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 8000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 1024,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 8000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 2048,
+      "kappa": 1.0,
+      "mu": "random",
+      "n": 8000,
+      "ks_pvalues": [
+        0.0,
+        0.496063,
+        0.036441
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.139729,
+        0.663288
+      ],
+      "ok": false
+    },
+    {
+      "dim": 2048,
+      "kappa": 50.0,
+      "mu": "random",
+      "n": 8000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 2048,
+      "kappa": 1000.0,
+      "mu": "random",
+      "n": 8000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    },
+    {
+      "dim": 8,
+      "kappa": 50.0,
+      "mu": "-e1-ish",
+      "n": 30000,
+      "ks_pvalues": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ks_pvalues_retry": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ok": false
+    }
+  ],
+  "perf": [
+    {
+      "dim": 2,
+      "kappa": 100.0,
+      "size": 16622590,
+      "reps": 4,
+      "size_regime": "scipy",
+      "scipy_size": 16622590,
+      "numpy_size": 16622590,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 2861.788,
+      "t_original_ms_std": 2.274,
+      "t_solution_ms_mean": 1282.062,
+      "t_solution_ms_std": 0.123,
+      "speedup": 2.232,
+      "orig_Msamples_per_s": 5.8085,
+      "sol_Msamples_per_s": 12.9655,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=16,622,590"
+    },
+    {
+      "dim": 3,
+      "kappa": 100.0,
+      "size": 19197782,
+      "reps": 3,
+      "size_regime": "scipy",
+      "scipy_size": 19197782,
+      "numpy_size": 19197782,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 2861.342,
+      "t_original_ms_std": 1.07,
+      "t_solution_ms_mean": 1949.316,
+      "t_solution_ms_std": 0.16,
+      "speedup": 1.468,
+      "orig_Msamples_per_s": 6.7094,
+      "sol_Msamples_per_s": 9.8485,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=19,197,782"
+    },
+    {
+      "dim": 8,
+      "kappa": 100.0,
+      "size": 7017260,
+      "reps": 3,
+      "size_regime": "scipy",
+      "scipy_size": 7017260,
+      "numpy_size": 11093331,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 3403.153,
+      "t_original_ms_std": 2.33,
+      "t_solution_ms_mean": 1601.445,
+      "t_solution_ms_std": 0.201,
+      "speedup": 2.125,
+      "orig_Msamples_per_s": 2.062,
+      "sol_Msamples_per_s": 4.3818,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=7,017,260"
+    },
+    {
+      "dim": 16,
+      "kappa": 100.0,
+      "size": 5162329,
+      "reps": 2,
+      "size_regime": "scipy",
+      "scipy_size": 5162329,
+      "numpy_size": 8693769,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 4287.661,
+      "t_original_ms_std": 3.785,
+      "t_solution_ms_mean": 2207.39,
+      "t_solution_ms_std": 1.866,
+      "speedup": 1.942,
+      "orig_Msamples_per_s": 1.204,
+      "sol_Msamples_per_s": 2.3387,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=5,162,329"
+    },
+    {
+      "dim": 32,
+      "kappa": 100.0,
+      "size": 3454844,
+      "reps": 2,
+      "size_regime": "scipy",
+      "scipy_size": 3454844,
+      "numpy_size": 4687500,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 5679.395,
+      "t_original_ms_std": 1.173,
+      "t_solution_ms_mean": 2845.499,
+      "t_solution_ms_std": 0.645,
+      "speedup": 1.996,
+      "orig_Msamples_per_s": 0.6083,
+      "sol_Msamples_per_s": 1.2141,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=3,454,844"
+    },
+    {
+      "dim": 64,
+      "kappa": 100.0,
+      "size": 1574677,
+      "reps": 2,
+      "size_regime": "scipy",
+      "scipy_size": 1574677,
+      "numpy_size": 2343750,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 5938.032,
+      "t_original_ms_std": 14.824,
+      "t_solution_ms_mean": 2557.351,
+      "t_solution_ms_std": 0.383,
+      "speedup": 2.322,
+      "orig_Msamples_per_s": 0.2652,
+      "sol_Msamples_per_s": 0.6157,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=1,574,677"
+    },
+    {
+      "dim": 128,
+      "kappa": 100.0,
+      "size": 449973,
+      "reps": 3,
+      "size_regime": "scipy",
+      "scipy_size": 449973,
+      "numpy_size": 1171875,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": false,
+      "t_original_ms_mean": 4729.762,
+      "t_original_ms_std": 1.203,
+      "t_solution_ms_mean": 1448.861,
+      "t_solution_ms_std": 0.535,
+      "speedup": 3.264,
+      "orig_Msamples_per_s": 0.0951,
+      "sol_Msamples_per_s": 0.3106,
+      "candidate_timed_out": false,
+      "note": "candidate timed at scipy_size=449,973"
+    },
+    {
+      "dim": 256,
+      "kappa": 100.0,
+      "size": 585937,
+      "reps": 1,
+      "size_regime": "numpy",
+      "scipy_size": 140344,
+      "numpy_size": 585937,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": true,
+      "t_original_ms_mean": 4831.694,
+      "t_original_ms_std": 1.871,
+      "t_solution_ms_mean": 3764.752,
+      "t_solution_ms_std": 2.228,
+      "speedup": 5.358,
+      "orig_Msamples_per_s": 0.029,
+      "sol_Msamples_per_s": 0.1556,
+      "candidate_timed_out": false,
+      "note": "candidate timed at numpy_size=585,937 (scipy measured at scipy_size=140,344); numpy_size capped for memory (1 call(s)/measurement)"
+    },
+    {
+      "dim": 512,
+      "kappa": 100.0,
+      "size": 292968,
+      "reps": 1,
+      "size_regime": "numpy",
+      "scipy_size": 39327,
+      "numpy_size": 292968,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": true,
+      "t_original_ms_mean": 4898.082,
+      "t_original_ms_std": 3.599,
+      "t_solution_ms_mean": 3760.944,
+      "t_solution_ms_std": 0.648,
+      "speedup": 9.702,
+      "orig_Msamples_per_s": 0.008,
+      "sol_Msamples_per_s": 0.0779,
+      "candidate_timed_out": false,
+      "note": "candidate timed at numpy_size=292,968 (scipy measured at scipy_size=39,327); numpy_size capped for memory (1 call(s)/measurement)"
+    },
+    {
+      "dim": 1024,
+      "kappa": 100.0,
+      "size": 146484,
+      "reps": 1,
+      "size_regime": "numpy",
+      "scipy_size": 10025,
+      "numpy_size": 146484,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": true,
+      "t_original_ms_mean": 4807.926,
+      "t_original_ms_std": 2.709,
+      "t_solution_ms_mean": 3756.888,
+      "t_solution_ms_std": 0.193,
+      "speedup": 18.7,
+      "orig_Msamples_per_s": 0.0021,
+      "sol_Msamples_per_s": 0.039,
+      "candidate_timed_out": false,
+      "note": "candidate timed at numpy_size=146,484 (scipy measured at scipy_size=10,025); numpy_size capped for memory (1 call(s)/measurement)"
+    },
+    {
+      "dim": 2048,
+      "kappa": 100.0,
+      "size": 73242,
+      "reps": 2,
+      "size_regime": "numpy",
+      "scipy_size": 2009,
+      "numpy_size": 73242,
+      "reps_orig": 1,
+      "target_s": 5.0,
+      "size_capped": true,
+      "t_original_ms_mean": 5465.028,
+      "t_original_ms_std": 1.416,
+      "t_solution_ms_mean": 3758.55,
+      "t_solution_ms_std": 0.161,
+      "speedup": 53.009,
+      "orig_Msamples_per_s": 0.0004,
+      "sol_Msamples_per_s": 0.0195,
+      "candidate_timed_out": false,
+      "note": "candidate timed at numpy_size=73,242 (scipy measured at scipy_size=2,009); numpy_size capped for memory (2 call(s)/measurement)"
+    }
+  ],
+  "score_geomean_speedup_invalid": 4.35,
+  "memory": {
+    "original": {
+      "kind": "original",
+      "task": "rvs",
+      "dim": 256,
+      "kappa": 100.0,
+      "size": 200000,
+      "baseline_rss_mb": 2464.6,
+      "peak_rss_mb": 2464.6,
+      "call_delta_mb": 0.0,
+      "output_mb": 390.6
+    },
+    "solution": {
+      "kind": "solution",
+      "task": "rvs",
+      "dim": 256,
+      "kappa": 100.0,
+      "size": 200000,
+      "baseline_rss_mb": 2464.6,
+      "peak_rss_mb": 2464.6,
+      "call_delta_mb": 0.0,
+      "output_mb": 390.6
+    }
+  },
+  "memory_per_case": [
+    {
+      "dim": 2,
+      "kappa": 100.0,
+      "size": 7500000,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 2,
+        "kappa": 100.0,
+        "size": 7500000,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 2,
+        "kappa": 100.0,
+        "size": 7500000,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 3,
+      "kappa": 100.0,
+      "size": 5000000,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 3,
+        "kappa": 100.0,
+        "size": 5000000,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 3,
+        "kappa": 100.0,
+        "size": 5000000,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 8,
+      "kappa": 100.0,
+      "size": 1875000,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 8,
+        "kappa": 100.0,
+        "size": 1875000,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 8,
+        "kappa": 100.0,
+        "size": 1875000,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 16,
+      "kappa": 100.0,
+      "size": 937500,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 16,
+        "kappa": 100.0,
+        "size": 937500,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 16,
+        "kappa": 100.0,
+        "size": 937500,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 32,
+      "kappa": 100.0,
+      "size": 468750,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 32,
+        "kappa": 100.0,
+        "size": 468750,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 32,
+        "kappa": 100.0,
+        "size": 468750,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 64,
+      "kappa": 100.0,
+      "size": 234375,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 64,
+        "kappa": 100.0,
+        "size": 234375,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 64,
+        "kappa": 100.0,
+        "size": 234375,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 128,
+      "kappa": 100.0,
+      "size": 117187,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 128,
+        "kappa": 100.0,
+        "size": 117187,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 128,
+        "kappa": 100.0,
+        "size": 117187,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 256,
+      "kappa": 100.0,
+      "size": 58593,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 256,
+        "kappa": 100.0,
+        "size": 58593,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 256,
+        "kappa": 100.0,
+        "size": 58593,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 512,
+      "kappa": 100.0,
+      "size": 29296,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 512,
+        "kappa": 100.0,
+        "size": 29296,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 512,
+        "kappa": 100.0,
+        "size": 29296,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 1024,
+      "kappa": 100.0,
+      "size": 14648,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 1024,
+        "kappa": 100.0,
+        "size": 14648,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 1024,
+        "kappa": 100.0,
+        "size": 14648,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    },
+    {
+      "dim": 2048,
+      "kappa": 100.0,
+      "size": 7324,
+      "original": {
+        "kind": "original",
+        "task": "rvs",
+        "dim": 2048,
+        "kappa": 100.0,
+        "size": 7324,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      },
+      "solution": {
+        "kind": "solution",
+        "task": "rvs",
+        "dim": 2048,
+        "kappa": 100.0,
+        "size": 7324,
+        "baseline_rss_mb": 2464.6,
+        "peak_rss_mb": 2464.6,
+        "call_delta_mb": 0.0,
+        "output_mb": 114.4
+      }
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2120853",
+    "array_job_id": "2120853",
+    "array_task_id": "4",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "0344ab36d8d1953cdfee413bec8928b50c567399",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 768,
+    "verifier_exit_status": 1,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

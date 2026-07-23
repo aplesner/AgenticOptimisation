@@ -1,0 +1,4 @@
+Control,Valid,Overall speedup,Speedup at largest dimension
+SciPy wrapper control,pass,1.0,1.001
+NumPy Householder control,pass,2.831,46.656
+Wrong Gaussian control,FAIL,,53.009

@@ -10,6 +10,10 @@ for dimensions up to 2048. See [benchmark/README.md](benchmark/README.md) for
 the full design and how to run it; results land in
 [benchmark/LEADERBOARD.html](benchmark/LEADERBOARD.html).
 
+A light write-up with generated figures and tables is in
+[`docs/blog.md`](docs/blog.md). Cluster benchmarking scripts are documented in
+[`benchmark/cluster/README.md`](benchmark/cluster/README.md).
+
 Quick start:
 
 ```sh
