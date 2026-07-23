@@ -39,6 +39,8 @@ DISPLAY = {
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra",
 }
 EFFORT_COLORS = {"high": "#276FBF", "low": "#E07A3F", "default": "#6B7280"}
+HANDWRITTEN_BASELINE = 2.831
+PUBLICATION_EXCLUDED_RUNS = {"example-torch-hh", "example-torch-hh-inplace"}
 
 
 def load_jsons(directory: Path) -> list[dict]:
@@ -129,7 +131,12 @@ def setup_style() -> None:
 
 def save(fig, stem: str) -> None:
     for ext in ("svg", "png", "pdf"):
-        fig.savefig(FIGURES / f"{stem}.{ext}", dpi=220, pad_inches=0.12)
+        path = FIGURES / f"{stem}.{ext}"
+        fig.savefig(path, dpi=220, pad_inches=0.12)
+        if ext == "svg":
+            # Matplotlib wraps path data with trailing spaces; normalize the
+            # generated artifact so repository whitespace checks stay clean.
+            path.write_text("\n".join(line.rstrip() for line in path.read_text().splitlines()) + "\n")
     plt.close(fig)
 
 
@@ -153,14 +160,19 @@ def plot_leaderboard(rows: list[dict], source: str) -> None:
     ax.set_xlim(0.9, max(vals) * 1.35)
     ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}×"))
+    ax.axvline(HANDWRITTEN_BASELINE, color="#16856B", linewidth=1.4,
+               linestyle="--", alpha=0.9, zorder=1)
     ax.set_xlabel("geometric-mean throughput speedup vs. SciPy (log scale)")
-    ax.set_title("Coding agents converge on a strong sampler — with one outlier", loc="left", pad=28)
+    ax.set_title("Agents recover days of optimization in ten minutes — and one goes further",
+                 loc="left", pad=28)
     ax.text(0, 1.01, source, transform=ax.transAxes, color="#667085", fontsize=9, va="bottom")
     for y, v in zip(ys, vals):
         ax.text(v * 1.025, y, f"{v:.2f}×", va="center", fontsize=9, color="#28323C")
     shown_efforts = [k for k in ("high", "low", "default") if any(effort(d) == k for d in valid)]
     handles = [mpl.lines.Line2D([], [], color=EFFORT_COLORS[k], marker="o", linewidth=2.5,
                                label=f"{k} effort") for k in shown_efforts]
+    handles.append(mpl.lines.Line2D([], [], color="#16856B", linestyle="--", linewidth=1.4,
+                                   label=f"my handwritten baseline · {HANDWRITTEN_BASELINE:.2f}×"))
     ax.legend(handles=handles, frameon=False, loc="lower right")
     fig.tight_layout()
     save(fig, "leaderboard-speedup")
@@ -244,7 +256,7 @@ def plot_cost(rows: list[dict], source: str) -> None:
 
 def write_csv(path: Path, header: list[str], data: list[list[object]]) -> None:
     with path.open("w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(header)
         w.writerows(data)
 
@@ -363,6 +375,8 @@ def write_metadata(rows: list[dict], source: str) -> None:
         "n_agent_results": sum(bool((d.get("agent") or {}).get("model")) for d in rows),
         "n_correct": sum(d.get("correct") is True for d in rows),
         "nodes": sorted({(d.get("cluster") or {}).get("host") for d in rows if d.get("cluster")}),
+        "task_scope": ["rvs"],
+        "publication_excluded_runs": sorted(PUBLICATION_EXCLUDED_RUNS),
         "input_files": [d["_path"] for d in rows],
     }
     (DOCS / "data" / "figure-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")

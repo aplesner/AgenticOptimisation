@@ -6,6 +6,13 @@
   "nodes": [
     "arton10"
   ],
+  "task_scope": [
+    "rvs"
+  ],
+  "publication_excluded_runs": [
+    "example-torch-hh",
+    "example-torch-hh-inplace"
+  ],
   "input_files": [
     "docs/data/cluster-results/claude-fable-5-low.json",
     "docs/data/cluster-results/claude-fable-5-pi.json",

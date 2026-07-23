@@ -1,16 +1,18 @@
-# Can a coding agent make SciPy’s sampler faster?
+# I spent days optimizing this sampler. What could coding agents do in ten minutes?
 
-*An agentic optimization benchmark built around the von Mises–Fisher distribution.*
+*An agentic follow-up to a handwritten optimization of the von Mises–Fisher distribution.*
 
-> **Draft:** the structure, figures, and tables are in place; the prose is intentionally light. Reported timings use the full exclusive Slurm rerun on `arton10`.
+Reported timings use the full exclusive Slurm rerun on `arton10`.
 
-The experiment is simple: give a coding agent SciPy’s implementation of one numerical routine, a fixed time budget, and a strict verifier. Ask it to return a single faster `solution.py`. A submission only receives a speed score after it passes interface and statistical checks.
+I spent several days profiling, deriving, implementing, and testing a faster version of `scipy.stats.vonmises_fisher.rvs`. A separate, forthcoming post will tell that technical story: where SciPy spends its time, why the obvious shortcuts are dangerous, and how the handwritten Householder implementation came together.
 
-For this first benchmark, the target was
-`scipy.stats.vonmises_fisher.rvs`: sampling unit vectors concentrated around a direction `mu`, in dimensions from 2 to 2048.
+This post asks the follow-up question. If coding agents receive the same SciPy source, a fixed ten-minute budget, and a strict verifier—but not my solution—how much of those several days of work can they recover?
+
+The target is deliberately narrow: `vonmises_fisher.rvs`, which samples unit vectors concentrated around a direction `mu`, in dimensions from 2 to 2048. Each agent must return one faster `solution.py`. It receives a speed score only after passing interface and statistical checks.
 
 ## The short version
 
+- **13 of 24** valid agent submissions beat my **2.83× handwritten baseline**; the best reached **11.41×**.
 - Most valid agent solutions reached roughly **2–5× geometric-mean speedup** on the cluster.
 - The common useful idea was algorithmic, not cosmetic: replace a dense rotation with an **O(n·d) Householder transform** or sample directly in the tangent space.
 - The gain grew rapidly with dimension: leading solutions reached roughly 47–177× in the largest case.
@@ -20,9 +22,9 @@ For this first benchmark, the target was
 
 ![Agent leaderboard](figures/leaderboard-speedup.svg)
 
-*Figure 1. Geometric-mean throughput speedup across the dimension grid. Only submissions that passed the correctness gate are shown. The live values and run metadata are in the [full leaderboard table](tables/leaderboard.md).*
+*Figure 1. Geometric-mean throughput speedup across the dimension grid. The dashed line is my handwritten 2.83× baseline; only agent submissions that passed the correctness gate are shown. Exact values are in the [full leaderboard table](tables/leaderboard.md).*
 
-## Why this routine has room to improve
+## The several-day optimization behind the benchmark
 
 The sampler first draws an axial component and a random tangent direction, then rotates samples from a canonical pole to the requested mean direction. The reference path uses a dense rotation whose cost becomes painful at high dimension.
 
@@ -33,9 +35,9 @@ The sampler first draws an axial component and a random tangent direction, then 
 | Align with `mu` | Dense/QR-based rotation, effectively O(n·d²) | Householder reflection or direct tangent projection, O(n·d) |
 | Large batches | Large temporary arrays | Chunking, in-place ufuncs, or controlled threading |
 
-The benchmark therefore rewards a solution that preserves the probability law while changing the expensive geometry.
+This was the key improvement in my handwritten work. The benchmark asks whether agents can recover it without seeing that implementation—and whether they can find anything beyond it—while preserving the probability law.
 
-The publication controls were rerun under the same cluster setup. The SciPy wrapper measured 1.00×, while the handwritten NumPy Householder implementation reached **2.83× overall** and **46.66× at dimension 2048**. A deliberately wrong Gaussian sampler was faster at the largest dimension but failed the statistical gate. See the [baseline comparison](tables/baseline-comparison.md).
+The publication controls were rerun under the same cluster setup. The SciPy wrapper measured 1.00×, while my handwritten NumPy Householder implementation reached **2.83× overall** and **46.66× at dimension 2048**. A deliberately wrong Gaussian sampler was faster at the largest dimension but failed the statistical gate. See the [baseline comparison](tables/baseline-comparison.md).
 
 ![Speedup by dimension](figures/speedup-by-dimension.svg)
 
@@ -51,9 +53,9 @@ Many independently generated submissions converged on the same core design:
 4. Replace the dense rotation with one Householder reflection.
 5. Reduce allocations with output buffers, in-place NumPy operations, and cache-sized chunks.
 
-That convergence is useful evidence. The agents were not merely tuning constants around the original implementation; they repeatedly identified the asymptotic bottleneck and reconstructed a better algorithm around it.
+That convergence is the central result. The Householder route took me days of profiling, derivation, implementation work, and statistical testing. Many agents independently recovered the same asymptotic bottleneck and reconstructed the core algorithm in a ten-minute run. They were not merely tuning constants around the original implementation.
 
-The outlier went one step further. Instead of constructing canonical samples and then rotating them, it projected Gaussian vectors directly into the tangent space of `mu`, scaled them by the sampled axial coordinate, and filled large batches across independent deterministic random streams. This is also why the result deserves a cluster rerun: multithreaded speedups are especially sensitive to CPU topology and thread limits.
+The outlier went one step further. Instead of constructing canonical samples and then rotating them, it projected Gaussian vectors directly into the tangent space of `mu`, scaled them by the sampled axial coordinate, and filled large batches across independent deterministic random streams. Because multithreaded speedups are sensitive to CPU topology, all reported results come from the same fixed-node cluster rerun with explicit thread limits.
 
 ## Correctness is the gate, not a footnote
 
@@ -114,17 +116,18 @@ For final measurements, submissions are synchronized to
 | Storage | large artifacts under `net_scratch`; only results and docs return to Git |
 | Publication mode | whole-node `--exclusive` allocation; verifier bound to 4 cores |
 
-The workflow is documented in [`benchmark/cluster/README.md`](../benchmark/cluster/README.md), and the figure generator records its selected inputs in [`data/figure-metadata.json`](data/figure-metadata.json).
+The workflow is documented in [`benchmark/cluster/README.md`](../benchmark/cluster/README.md). The [publication manifest](data/publication-manifest.json) freezes the RVS-only scope, cluster jobs, source snapshot, and result hashes; the figure generator records its selected inputs in [`data/figure-metadata.json`](data/figure-metadata.json).
 
-## What I would test next
+## Limits and next checks
 
-The natural next step is to move from one method to a small suite: `logpdf`, `pdf`, `entropy`, and `fit` already exercise different numerical patterns. That would make it harder for one specialized trick to dominate and would give a better view of whether agents can repeatedly find useful changes across an API, rather than once in a sampler.
+This is one routine, on one CPU architecture, with one scoring grid. Before treating the 11.41× outlier as a stable headline, I would repeat the finalists across independent allocations and separate one-core algorithmic gains from controlled four-core parallel gains.
 
-Other useful follow-ups:
+The RVS-specific follow-ups are:
 
-- rerun the top solutions on more than one CPU architecture;
-- separate single-core algorithmic gains from controlled parallel gains;
+- repeat the finalists and handwritten controls to quantify between-run variation;
+- stress-test the leading solution across more seeds, concentrations, and near-pole directions;
+- rerun on a second CPU architecture;
 - compare speed at a fixed memory ceiling;
-- upstream the simplest robust implementation and benchmark it inside SciPy’s own test suite.
+- turn the simplest robust implementation into an upstream-quality SciPy patch.
 
-For now, the main result is encouraging: under a strict statistical verifier, coding agents consistently found the real bottleneck and produced substantial, valid speedups—not just faster wrong answers.
+The companion handwritten post will cover the optimization itself in detail. The result here is narrower and, to me, more surprising: under a strict statistical verifier, agents repeatedly recovered the bottleneck I had spent days working through, and several produced valid implementations faster than my baseline—not just faster wrong answers.

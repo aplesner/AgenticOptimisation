@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vMF optimisation — combined leaderboard</title>
+<title>vMF RVS optimization — leaderboard</title>
 <style>
   :root {
     --bg: #ffffff; --fg: #1a1a1a; --muted: #6b7280; --line: #e5e7eb;
@@ -83,29 +83,22 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>von Mises&ndash;Fisher optimisation &mdash; combined leaderboard</h1>
-  <p class="lede">One row per model. Each task column (rvs, logpdf, pdf, entropy, fit) shows that
-  model's geometric-mean <b>throughput speedup</b> vs. the original scipy implementation &mdash;
-  valid only when every interface and correctness check passes for that task; an em&ndash;dash means
-  no result exists yet for that task, <b>FAIL</b> means a result exists but did not pass. The
-  <b>combined</b> column is the geometric mean of the model's available, correct per-task speedups,
-  and rows are sorted by that combined score (models with at least one correct task first). Click a
-  row to expand per-task detail (interface, correctness, performance, memory, agent stats, solution
-  source).</p>
+  <h1>von Mises–Fisher RVS optimization — leaderboard</h1>
+  <p class="lede">Each row is one <code>scipy.stats.vonmises_fisher.rvs</code> submission. Speedup is the geometric mean of throughput ratios across the dimension grid and is valid only when every interface and statistical check passes. Click a row for correctness, performance, memory, agent metadata, and source details.</p>
   <div class="table-scroll">
   <table class="board">
     <thead><tr>
-      <th>#</th><th>model</th><th>rvs</th><th>logpdf</th><th>pdf</th><th>entropy</th><th>fit</th><th>combined</th>
+      <th>#</th><th>model</th><th>rvs</th>
     </tr></thead>
     <tbody>
 
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">1</td>
           <td class="run"><span class="disc">▶</span> claude-fable-5<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>11.41&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>11.42&times;</span></td>
+          <td class='num'><span class='score good'>11.41&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -353,10 +346,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">2</td>
           <td class="run"><span class="disc">▶</span> openai/gpt-5.6-sol<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>4.67&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>4.67&times;</span></td>
+          <td class='num'><span class='score good'>4.67&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -599,10 +592,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">3</td>
           <td class="run"><span class="disc">▶</span> openai/gpt-5.6-terra<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>4.49&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>4.49&times;</span></td>
+          <td class='num'><span class='score good'>4.49&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -843,10 +836,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">4</td>
           <td class="run"><span class="disc">▶</span> openai/gpt-5.6-sol<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>3.92&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.92&times;</span></td>
+          <td class='num'><span class='score good'>3.92&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -984,10 +977,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">5</td>
           <td class="run"><span class="disc">▶</span> claude-fable-5<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>3.90&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.90&times;</span></td>
+          <td class='num'><span class='score good'>3.90&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -1150,10 +1143,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">6</td>
           <td class="run"><span class="disc">▶</span> openai/gpt-5.6-terra<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>3.79&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.79&times;</span></td>
+          <td class='num'><span class='score good'>3.79&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -1271,10 +1264,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">7</td>
           <td class="run"><span class="disc">▶</span> google/gemini-3.5-flash<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>3.78&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.78&times;</span></td>
+          <td class='num'><span class='score good'>3.78&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -1584,10 +1577,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">8</td>
           <td class="run"><span class="disc">▶</span> claude-sonnet-5</td>
-          <td class='num'><span class='score good'>3.64&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.64&times;</span></td>
+          <td class='num'><span class='score good'>3.64&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -1821,10 +1814,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">9</td>
           <td class="run"><span class="disc">▶</span> google/gemini-3.1-pro-preview<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>3.36&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.36&times;</span></td>
+          <td class='num'><span class='score good'>3.36&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -2003,10 +1996,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">10</td>
           <td class="run"><span class="disc">▶</span> google/gemini-3.1-pro-preview<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>3.26&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.26&times;</span></td>
+          <td class='num'><span class='score good'>3.26&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -2161,10 +2154,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">11</td>
           <td class="run"><span class="disc">▶</span> claude-sonnet-5<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>3.12&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>3.12&times;</span></td>
+          <td class='num'><span class='score good'>3.12&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -2402,10 +2395,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">12</td>
           <td class="run"><span class="disc">▶</span> claude-opus-4-8<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>2.95&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.95&times;</span></td>
+          <td class='num'><span class='score good'>2.95&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -2535,10 +2528,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">13</td>
           <td class="run"><span class="disc">▶</span> google/gemini-3.5-flash<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>2.88&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.88&times;</span></td>
+          <td class='num'><span class='score good'>2.88&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -2751,10 +2744,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">14</td>
           <td class="run"><span class="disc">▶</span> example-householder</td>
-          <td class='num'><span class='score good'>2.83&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.83&times;</span></td>
+          <td class='num'><span class='score good'>2.83&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -2869,10 +2862,10 @@ def _process_parameters(mu, kappa):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">15</td>
           <td class="run"><span class="disc">▶</span> claude-sonnet-4-6<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.83&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.83&times;</span></td>
+          <td class='num'><span class='score good'>2.83&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -3159,10 +3152,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">16</td>
           <td class="run"><span class="disc">▶</span> nvidia/nemotron-3-ultra-550b-a55b<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.82&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.82&times;</span></td>
+          <td class='num'><span class='score good'>2.82&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -3439,10 +3432,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">17</td>
           <td class="run"><span class="disc">▶</span> qwen/qwen3.6-35b-a3b<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.81&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.81&times;</span></td>
+          <td class='num'><span class='score good'>2.81&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -3721,10 +3714,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">18</td>
           <td class="run"><span class="disc">▶</span> openai/gpt-5.6-luna<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.81&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.81&times;</span></td>
+          <td class='num'><span class='score good'>2.81&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -3891,10 +3884,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">19</td>
           <td class="run"><span class="disc">▶</span> claude-opus-4-8<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.80&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.80&times;</span></td>
+          <td class='num'><span class='score good'>2.80&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -4057,10 +4050,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">20</td>
           <td class="run"><span class="disc">▶</span> qwen/qwen3.6-35b-a3b<br><span class='sub'>cline &middot; provider-default</span></td>
-          <td class='num'><span class='score good'>2.60&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.60&times;</span></td>
+          <td class='num'><span class='score good'>2.60&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -4300,10 +4293,10 @@ def rvs(mu=None, kappa=1.0, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">21</td>
           <td class="run"><span class="disc">▶</span> claude-sonnet-4-6<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>2.59&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.59&times;</span></td>
+          <td class='num'><span class='score good'>2.59&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -4491,10 +4484,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">22</td>
           <td class="run"><span class="disc">▶</span> qwen/qwen3.6-35b-a3b<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>2.54&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.54&times;</span></td>
+          <td class='num'><span class='score good'>2.54&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -4686,10 +4679,10 @@ def _rvs_higher(mu, dim, kappa, n_samples, rng):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">23</td>
           <td class="run"><span class="disc">▶</span> z-ai/glm-5.2<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.49&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.49&times;</span></td>
+          <td class='num'><span class='score good'>2.49&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -4882,10 +4875,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">24</td>
           <td class="run"><span class="disc">▶</span> claude-haiku-4-5<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score good'>2.04&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>2.04&times;</span></td>
+          <td class='num'><span class='score good'>2.04&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -5256,10 +5249,10 @@ def _rotate_samples(samples, mu, dim):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">25</td>
           <td class="run"><span class="disc">▶</span> claude-haiku-4-5<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score good'>1.98&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>1.98&times;</span></td>
+          <td class='num'><span class='score good'>1.98&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -5595,10 +5588,10 @@ def _rvs(dim, mu, kappa, size, random_state):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">26</td>
           <td class="run"><span class="disc">▶</span> example-scipy-wrapper</td>
-          <td class='num'><span class='score good'>1.00&times;</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num"><span class='score good'>1.00&times;</span></td>
+          <td class='num'><span class='score good'>1.00&times;</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -5631,10 +5624,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">27</td>
           <td class="run"><span class="disc">▶</span> example-wrong-gaussian</td>
-          <td class='num'><span class='score invalid'>4.35&times; (invalid)</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num">&mdash;</td>
+          <td class='num'><span class='score invalid'>4.35&times; (invalid)</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -5685,10 +5678,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">28</td>
           <td class="run"><span class="disc">▶</span> z-ai/glm-5.2<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score bad'>FAIL</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num">&mdash;</td>
+          <td class='num'><span class='score bad'>FAIL</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -5948,10 +5941,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">29</td>
           <td class="run"><span class="disc">▶</span> nvidia/nemotron-3-nano-30b-a3b<br><span class='sub'>pi &middot; high</span></td>
-          <td class='num'><span class='score invalid'>4.13&times; (invalid)</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num">&mdash;</td>
+          <td class='num'><span class='score invalid'>4.13&times; (invalid)</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -6028,10 +6021,10 @@ def rvs(mu=None, kappa=1, size=1, random_state=None):
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">30</td>
           <td class="run"><span class="disc">▶</span> nvidia/nemotron-3-ultra-550b-a55b<br><span class='sub'>pi &middot; low</span></td>
-          <td class='num'><span class='score invalid'>2.93&times; (invalid)</span></td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td><td class='num'>&mdash;</td>
-          <td class="num">&mdash;</td>
+          <td class='num'><span class='score invalid'>2.93&times; (invalid)</span></td>
+
         </tr>
-        <tr class="detail-row"><td colspan="8"><div class="detail-wrap">
+        <tr class="detail-row"><td colspan="3"><div class="detail-wrap">
 
     <div class="task-block">
       <h3>rvs
@@ -6309,9 +6302,7 @@ if __name__ == &quot;__main__&quot;:
     </tbody>
   </table>
   </div>
-  <footer>Generated by <code>benchmark/leaderboard.py</code>. Rows grouped by model identity
-  (agent.model + harness + reasoning_effort, falling back to the run name with any
-  <code>__&lt;task&gt;</code> suffix stripped) and sorted by combined score, correct-first.</footer>
+  <footer>Generated by <code>benchmark/leaderboard.py</code>. RVS-only publication dataset; rows are sorted by valid geometric-mean speedup.</footer>
 </div>
 </body>
 </html>

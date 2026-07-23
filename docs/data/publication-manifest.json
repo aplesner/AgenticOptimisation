@@ -1,0 +1,58 @@
+{
+  "scope": "scipy.stats.vonmises_fisher.rvs",
+  "benchmark_source_snapshot": "840c84a16eb6f7feec71813139d325a5f192258e",
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "exclusive": true,
+    "cpus_per_verifier": 4,
+    "agent_array_job": "2118343",
+    "control_array_job": "2120853"
+  },
+  "publication": {
+    "agent_results": 27,
+    "controls": [
+      "example-scipy-wrapper",
+      "example-householder",
+      "example-wrong-gaussian"
+    ],
+    "excluded_controls_retained_for_provenance": [
+      "example-torch-hh",
+      "example-torch-hh-inplace"
+    ]
+  },
+  "result_sha256": {
+    "claude-fable-5-low.json": "d3be63fd9847da0f2f2f0fffaa3ef84896ef7145803b054937bfc904daf83c28",
+    "claude-fable-5-pi.json": "c54783d01dfa3ff23824987ad1394d7b05f2a9f35c99d0b8f2a9083780d4be40",
+    "claude-haiku-4-5-pi.json": "930aaaa9f5706ab90ddb2d9249fa0b8a53cea73f646da7237bc6012c19aa442c",
+    "claude-opus-4-8-pi.json": "0d98494785110fb6c04d9905075863c485c9cc10fee72eb9920bf8b0cf277429",
+    "claude-sonnet-4-6-pi.json": "672734b90ebfc6e348c531623903af95b9d0b1ba0f7d5c06354fc869486d899e",
+    "claude-sonnet-5-pi.json": "a541a0dfc469bceaf0036b63ab5ffd1c182256b432b4956ceecde0df6dacac2e",
+    "example-householder.json": "f0cd16578e24a8245c913a02cf064cfb7f2e1a061b9a773f992b410d6e291146",
+    "example-scipy-wrapper.json": "725d679095d393f37f4f40b83a5b1552e5e79796a4b1000a3f4d10a3cdfec51b",
+    "example-torch-hh-inplace.json": "8a252d66ac2b6209c04204088dca48c0ecda83af9024018bdc24f162717ecca4",
+    "example-torch-hh.json": "08f0de6215150e2a9daeb90bdbe4e776f369eb087e26c93401c610a71625845f",
+    "example-wrong-gaussian.json": "3cdc4abe3688c02eb7c8359ade6bd9c2e3b657e6cc4b709f10c4370f3a6a0f65",
+    "gemini-3-1-pro-low.json": "cacec02e47f0e0bfc0da6d6db1de98e8ce0b0fa7417bc22177c340610758363c",
+    "gemini-3-1-pro-pi.json": "1d8adeb2ce4157c9ea94b8cc81b6cbb987695aad0526b4ccc2e807dbf76255ec",
+    "gemini-3-5-flash-low.json": "e5a8fbe8d926d17582ede1213b8f65c0aa003463ac531e65795dfccec7ed8415",
+    "gemini-3-5-flash-pi.json": "552c33ddd441caeb3f1459b28b5a25161d64c1dceb8f88e66ef4521c98116829",
+    "glm-5-2-low.json": "c4aa8035627139d799687b46bf306ca5fbfc902d036554b66f38113c8ccd2e8b",
+    "glm-5-2.json": "69f820d1500b869da654954174a2be03d0dfd29d4c57a521f7df2194d1d13f44",
+    "gpt-5-6-luna-pi.json": "af406a48b3cb69d4c9af93c104a9f0562a58fb931ebdfe25ce99afe8885c25de",
+    "gpt-5-6-sol-low.json": "272b32997b635fa349195d0502efbba1b0268e98090de1226ea541a428d1ae39",
+    "gpt-5-6-sol-pi.json": "4aeca9906a7d4346a5301b6db16c3e111b007fac449bb083e5a88251b64d9e64",
+    "gpt-5-6-terra-low.json": "fde21d38366dc6401ee36e33c535377af16e74ee0f2cc2e0746964fa70bdddbe",
+    "gpt-5-6-terra-pi.json": "64b96d09b6777cfc59060e9f3107eed171c5394953f5e27b581cdfc0596345dc",
+    "haiku-4-5-low.json": "56a8d7686065daa5f6c40b46dd9fb411e0fa996c3760f2338985190010966378",
+    "nemotron-nano-pi.json": "ca70bb784ad852eaeffa7373278387c1de5c62edfe15b57f0e50400b2435e171",
+    "nemotron-pi.json": "e6638c04b092f9056fb9c01bf37fb36a71b111a5e4474483d5a883db59e8f6e2",
+    "nemotron-ultra-low.json": "2c691f3847b70f8424db9b6ff1fdab11ba00e1f975f70fffa81a61f2c9b1364e",
+    "opus-4-8-low.json": "876593081a3fafaed930f1adb9c5c1eda101a92d52e36103431207044d5979a3",
+    "qwen3-6-cline.json": "def90600cd47ef16148ebd32241aabbd39b4ba91fe635e19fab62a7b178a29ee",
+    "qwen3-6-low.json": "8bfff4f75c5858896a75233d6564297b760d4fc8bddbedba6a8f5e878f62fcd4",
+    "qwen3-6-pi.json": "1099b820e0693170409fd9b606822ad964c8c1c214750abbb29d4b8109a92898",
+    "sonnet-4-6-low.json": "6218f2e152753eedc0ff722a22d93e80e2c9b6dd87257c819c04aa3c6feec8a1",
+    "sonnet-5-100k.json": "bdfcb95e2d468c37750de7b6a40335bbd5a402f87f6735011d70f56649567cd8"
+  }
+}
