@@ -1,0 +1,245 @@
+{
+  "run": "kimi-k3-pi__expm-multiply",
+  "task": "expm-multiply",
+  "timestamp": "2026-08-09T17:41:03+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 22.7108,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 25413,
+    "input_tokens": 43016,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 265728,
+    "total_cost_usd": 0.5899614,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 25413,
+    "reasoning_seconds": 584.8,
+    "tool_seconds": 14.2,
+    "reasoning_fraction": 0.976,
+    "reasoning_tokens": 10999,
+    "assistant_messages": 12,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 12,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast implementation of scipy.sparse.linalg.expm_multiply.\n\nA faithful port of the pinned SciPy implementation with the interval-path\ninner loops restructured:\n\n* In ``_expm_multiply_interval_core_1`` the Krylov-like basis ``K`` is\n  computed once per stage (the pinned code recomputes it for every sub-step\n  because ``high_p`` is never updated there).\n* The per-sub-step polynomial evaluations ``sum_p k**p * K[p]`` are batched\n  into a single dense matrix product per stage.\n\nThe summation order of the polynomial evaluation differs from the pinned\ncode, which changes rounding at the ~1e-15 relative level only.\n\"\"\"\n\nimport numpy as np\n\nimport scipy.sparse\nfrom scipy.sparse.linalg import aslinearoperator\nfrom scipy.sparse.linalg._onenormest import onenormest\n\n__all__ = ['expm_multiply']\n\n\ndef _exact_inf_norm(A):\n    # A compatibility function which should eventually disappear.\n    if scipy.sparse.issparse(A):\n        return max(abs(A).sum(axis=1).flat)\n    else:\n        return np.linalg.norm(A, np.inf)\n\n\ndef _exact_1_norm(A):\n    # A compatibility function which should eventually disappear.\n    if scipy.sparse.issparse(A):\n        return max(abs(A).sum(axis=0).flat)\n    else:\n        return np.linalg.norm(A, 1)\n\n\ndef _trace(A):\n    return A.trace()\n\n\ndef _ident_like(A):\n    # Creates a sparse identity in the same format as A.\n    out = scipy.sparse.eye(A.shape[0], A.shape[1], dtype=A.dtype)\n    if scipy.sparse.issparse(A):\n        return out.asformat(A.format)\n    return scipy.sparse.dia_array(out).asformat(A.format)\n\n\ndef expm_multiply(A, B, start=None, stop=None, num=None,\n                  endpoint=None, traceA=None):\n    \"\"\"\n    Compute the action of the matrix exponential of A on B.\n\n    Parameters\n    ----------\n    A : transposable linear operator\n        The operator whose exponential is of interest.\n    B : ndarray, sparse array\n        The matrix or vector to be multiplied by the matrix exponential of A.\n    start : scalar, optional\n        The starting time point of the sequence.\n    stop : scalar, optional\n        The end time point of the sequence, unless `endpoint` is set to False.\n    num : int, optional\n        Number of time points to use.\n    endpoint : bool, optional\n        If True, `stop` is the last time point.  Otherwise, it is not included.\n    traceA : scalar, optional\n        Trace of `A`. If not given the trace is calculated exactly for\n        sparse matrices. It is used to precondition `A`, thus an approximate\n        trace is acceptable.\n\n    Returns\n    -------\n    expm_A_B : ndarray\n         The result of the action :math:`e^{t_k A} B`.\n\n    Notes\n    -----\n    The optional arguments defining the sequence of evenly spaced time points\n    are compatible with the arguments of `numpy.linspace`.\n\n    References\n    ----------\n    .. [1] Awad H. Al-Mohy and Nicholas J. Higham (2011)\n           \"Computing the Action of the Matrix Exponential,\n           with an Application to Exponential Integrators.\"\n           SIAM Journal on Scientific Computing,\n           33 (2). pp. 488-511. ISSN 1064-8275\n\n    \"\"\"\n    if all(arg is None for arg in (start, stop, num, endpoint)):\n        X = _expm_multiply_simple(A, B, traceA=traceA)\n    else:\n        X, status = _expm_multiply_interval(A, B, start, stop, num,\n                                            endpoint, traceA=traceA)\n    return X\n\n\ndef _expm_multiply_simple(A, B, t=1.0, traceA=None, balance=False):\n    \"\"\"\n    Compute the action of the matrix exponential at a single time point.\n\n    This is algorithm (3.2) in Al-Mohy and Higham (2011).\n    \"\"\"\n    if balance:\n        raise NotImplementedError\n    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n        raise ValueError('expected A to be like a square matrix')\n    if A.shape[1] != B.shape[0]:\n        raise ValueError(f'shapes of matrices A {A.shape} and B {B.shape}'\n                         ' are incompatible')\n    ident = _ident_like(A)\n    n = A.shape[0]\n    if len(B.shape) == 1:\n        n0 = 1\n    elif len(B.shape) == 2:\n        n0 = B.shape[1]\n    else:\n        raise ValueError('expected B to be like a matrix or a vector')\n    u_d = 2**-53\n    tol = u_d\n    if traceA is None:\n        traceA = _trace(A)\n    mu = traceA / float(n)\n    A = A - mu * ident\n    A_1_norm = _exact_1_norm(A)\n    if t*A_1_norm == 0:\n        m_star, s = 0, 1\n    else:\n        ell = 2\n        norm_info = LazyOperatorNormInfo(t*A, A_1_norm=t*A_1_norm, ell=ell)\n        m_star, s = _fragment_3_1(norm_info, n0, tol, ell=ell)\n    return _expm_multiply_simple_core(A, B, t, mu, m_star, s, tol, balance)\n\n\ndef _expm_multiply_simple_core(A, B, t, mu, m_star, s, tol=None, balance=False):\n    \"\"\"\n    A helper function.\n    \"\"\"\n    if balance:\n        raise NotImplementedError\n    if tol is None:\n        u_d = 2 ** -53\n        tol = u_d\n    F = B\n    eta = np.exp(t*mu / float(s))\n    for i in range(s):\n        c1 = _exact_inf_norm(B)\n        for j in range(m_star):\n            coeff = t / float(s*(j+1))\n            B = A.dot(B)\n            B *= coeff\n            c2 = _exact_inf_norm(B)\n            F = F + B\n            if c1 + c2 <= tol * _exact_inf_norm(F):\n                break\n            c1 = c2\n        F = eta * F\n        B = F\n    return F\n\n\n# This table helps to compute bounds.\n_theta = {\n        1: 2.29e-16,\n        2: 2.58e-8,\n        3: 1.39e-5,\n        4: 3.40e-4,\n        5: 2.40e-3,\n        6: 9.07e-3,\n        7: 2.38e-2,\n        8: 5.00e-2,\n        9: 8.96e-2,\n        10: 1.44e-1,\n        # 11\n        11: 2.14e-1,\n        12: 3.00e-1,\n        13: 4.00e-1,\n        14: 5.14e-1,\n        15: 6.41e-1,\n        16: 7.81e-1,\n        17: 9.31e-1,\n        18: 1.09,\n        19: 1.26,\n        20: 1.44,\n        # 21\n        21: 1.62,\n        22: 1.82,\n        23: 2.01,\n        24: 2.22,\n        25: 2.43,\n        26: 2.64,\n        27: 2.86,\n        28: 3.08,\n        29: 3.31,\n        30: 3.54,\n        # The rest are from table 3.1 of\n        # Computing the Action of the Matrix Exponential.\n        35: 4.7,\n        40: 6.0,\n        45: 7.2,\n        50: 8.5,\n        55: 9.9,\n        }\n\n\ndef _onenormest_matrix_power(A, p, t=2):\n    \"\"\"\n    Efficiently estimate the 1-norm of A^p.\n    \"\"\"\n    return onenormest(aslinearoperator(A) ** p)\n\n\nclass LazyOperatorNormInfo:\n    \"\"\"\n    Information about an operator is lazily computed.\n    \"\"\"\n\n    def __init__(self, A, A_1_norm=None, ell=2, scale=1):\n        self._A = A\n        self._A_1_norm = A_1_norm\n        self._ell = ell\n        self._d = {}\n        self._scale = scale\n\n    def set_scale(self, scale):\n        \"\"\"\n        Set the scale parameter.\n        \"\"\"\n        self._scale = scale\n\n    def onenorm(self):\n        \"\"\"\n        Compute the exact 1-norm.\n        \"\"\"\n        if self._A_1_norm is None:\n            self._A_1_norm = _exact_1_norm(self._A)\n        return self._scale*self._A_1_norm\n\n    def d(self, p):\n        \"\"\"\n        Lazily estimate :math:`d_p(A) ~= || A^p ||^(1/p)`.\n        \"\"\"\n        if p not in self._d:\n            est = _onenormest_matrix_power(self._A, p, self._ell)\n            self._d[p] = est ** (1.0 / p)\n        return self._scale*self._d[p]\n\n    def alpha(self, p):\n        \"\"\"\n        Lazily compute max(d(p), d(p+1)).\n        \"\"\"\n        return max(self.d(p), self.d(p+1))\n\n\ndef _compute_cost_div_m(m, p, norm_info):\n    \"\"\"\n    A helper function for computing bounds. Equation (3.10).\n    \"\"\"\n    return int(np.ceil(norm_info.alpha(p) / _theta[m]))\n\n\ndef _compute_p_max(m_max):\n    \"\"\"\n    Compute the largest positive integer p such that p*(p-1) <= m_max + 1.\n    \"\"\"\n    sqrt_m_max = np.sqrt(m_max)\n    p_low = int(np.floor(sqrt_m_max))\n    p_high = int(np.ceil(sqrt_m_max + 1))\n    return max(p for p in range(p_low, p_high+1) if p*(p-1) <= m_max + 1)\n\n\ndef _fragment_3_1(norm_info, n0, tol, m_max=55, ell=2):\n    \"\"\"\n    A helper function for the _expm_multiply_* functions.\n\n    This is code fragment (3.1) in Al-Mohy and Higham (2011).\n    \"\"\"\n    if ell < 1:\n        raise ValueError('expected ell to be a positive integer')\n    best_m = None\n    best_s = None\n    if _condition_3_13(norm_info.onenorm(), n0, m_max, ell):\n        for m, theta in _theta.items():\n            s = int(np.ceil(norm_info.onenorm() / theta))\n            if best_m is None or m * s < best_m * best_s:\n                best_m = m\n                best_s = s\n    else:\n        # Equation (3.11).\n        for p in range(2, _compute_p_max(m_max) + 1):\n            for m in range(p*(p-1)-1, m_max+1):\n                if m in _theta:\n                    s = _compute_cost_div_m(m, p, norm_info)\n                    if best_m is None or m * s < best_m * best_s:\n                        best_m = m\n                        best_s = s\n        best_s = max(best_s, 1)\n    return best_m, best_s\n\n\ndef _condition_3_13(A_1_norm, n0, m_max, ell):\n    \"\"\"\n    A helper function for the _expm_multiply_* functions.\n\n    This is condition (3.13) in Al-Mohy and Higham (2011).\n    \"\"\"\n    # This is the rhs of equation (3.12).\n    p_max = _compute_p_max(m_max)\n    a = 2 * ell * p_max * (p_max + 3)\n\n    # Evaluate the condition (3.13).\n    b = _theta[m_max] / float(n0 * m_max)\n    return A_1_norm <= a * b\n\n\ndef _expm_multiply_interval(A, B, start=None, stop=None, num=None,\n                            endpoint=None, traceA=None, balance=False,\n                            status_only=False):\n    \"\"\"\n    Compute the action of the matrix exponential at multiple time points.\n\n    This is algorithm (5.2) in Al-Mohy and Higham (2011).\n    \"\"\"\n    if balance:\n        raise NotImplementedError\n    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n        raise ValueError('expected A to be like a square matrix')\n    if A.shape[1] != B.shape[0]:\n        raise ValueError(f'shapes of matrices A {A.shape} and B {B.shape}'\n                         ' are incompatible')\n    ident = _ident_like(A)\n    n = A.shape[0]\n    if len(B.shape) == 1:\n        n0 = 1\n    elif len(B.shape) == 2:\n        n0 = B.shape[1]\n    else:\n        raise ValueError('expected B to be like a matrix or a vector')\n    u_d = 2**-53\n    tol = u_d\n    if traceA is None:\n        traceA = _trace(A)\n    mu = traceA / float(n)\n\n    # Get the linspace samples, attempting to preserve the linspace defaults.\n    linspace_kwargs = {'retstep': True}\n    if num is not None:\n        linspace_kwargs['num'] = num\n    if endpoint is not None:\n        linspace_kwargs['endpoint'] = endpoint\n    samples, step = np.linspace(start, stop, **linspace_kwargs)\n\n    # Convert the linspace output to the notation used by the publication.\n    nsamples = len(samples)\n    if nsamples < 2:\n        raise ValueError('at least two time points are required')\n    q = nsamples - 1\n    h = step\n    t_0 = samples[0]\n    t_q = samples[q]\n\n    # Define the output ndarray.\n    # Use an ndim=3 shape, such that the last two indices\n    # are the ones that may be involved in level 3 BLAS operations.\n    X_shape = (nsamples,) + B.shape\n    X = np.empty(X_shape, dtype=np.result_type(A.dtype, B.dtype, float))\n    t = t_q - t_0\n    A = A - mu * ident\n    A_1_norm = _exact_1_norm(A)\n    ell = 2\n    norm_info = LazyOperatorNormInfo(t*A, A_1_norm=t*A_1_norm, ell=ell)\n    if t*A_1_norm == 0:\n        m_star, s = 0, 1\n    else:\n        m_star, s = _fragment_3_1(norm_info, n0, tol, ell=ell)\n\n    # Compute the expm action up to the initial time point.\n    action_t0 = _expm_multiply_simple_core(A, B, t_0, mu, m_star, s)\n    if scipy.sparse.issparse(action_t0):\n        action_t0 = action_t0.toarray()\n    X[0] = action_t0\n\n    # Compute the expm action at the rest of the time points.\n    if q <= s:\n        if status_only:\n            return 0\n        else:\n            return _expm_multiply_interval_core_0(A, X,\n                    h, mu, q, norm_info, tol, ell, n0)\n    elif not (q % s):\n        if status_only:\n            return 1\n        else:\n            return _expm_multiply_interval_core_1(A, X,\n                    h, mu, m_star, s, q, tol)\n    elif (q % s):\n        if status_only:\n            return 2\n        else:\n            return _expm_multiply_interval_core_2(A, X,\n                    h, mu, m_star, s, q, tol)\n    else:\n        raise Exception('internal error')\n\n\ndef _expm_multiply_interval_core_0(A, X, h, mu, q, norm_info, tol, ell, n0):\n    \"\"\"\n    A helper function, for the case q <= s.\n    \"\"\"\n\n    # Compute the new values of m_star and s which should be applied\n    # over intervals of size t/q\n    if norm_info.onenorm() == 0:\n        m_star, s = 0, 1\n    else:\n        norm_info.set_scale(1./q)\n        m_star, s = _fragment_3_1(norm_info, n0, tol, ell=ell)\n        norm_info.set_scale(1)\n\n    for k in range(q):\n        X[k+1] = _expm_multiply_simple_core(A, X[k], h, mu, m_star, s)\n    return X, 0\n\n\ndef _poly_weights(kmax, m_star):\n    \"\"\"W[k-1, p] = float(pow(k, p)) for k in 1..kmax, p in 0..m_star.\n\n    Uses exact integer powers converted to float, matching the pinned\n    implementation's ``float(pow(k, p))``.\n    \"\"\"\n    W = np.empty((kmax, m_star + 1), dtype=np.float64)\n    for k in range(1, kmax + 1):\n        row = W[k - 1]\n        row[0] = 1.0\n        kp = k\n        for p in range(1, m_star + 1):\n            row[p] = float(kp)\n            kp *= k\n    return W\n\n\ndef _eval_stage(K, W, scales, X, i_d):\n    \"\"\"X[k + i_d] = scales[k-1] * sum_p W[k-1, p] * K[p] for k = 1..W.shape[0].\n\n    Implemented as one dense GEMM (via tensordot) instead of a Python loop.\n    \"\"\"\n    d = W.shape[0]\n    F = np.tensordot(W, K, axes=([1], [0]))\n    F = F * scales.reshape((d,) + (1,) * (F.ndim - 1))\n    X[i_d + 1: i_d + d + 1] = F\n\n\ndef _build_basis(A, K, h, m_star):\n    \"\"\"K[p] = h * A.dot(K[p-1]) / float(p) for p = 1..m_star, in place.\"\"\"\n    for p in range(1, m_star + 1):\n        K[p] = h * A.dot(K[p-1]) / float(p)\n\n\ndef _expm_multiply_interval_core_1(A, X, h, mu, m_star, s, q, tol):\n    \"\"\"\n    A helper function, for the case q > s and q % s == 0.\n    \"\"\"\n    d = q // s\n    input_shape = X.shape[1:]\n    K_shape = (m_star + 1, ) + input_shape\n    K = np.empty(K_shape, dtype=X.dtype)\n\n    # Batched polynomial weights and exponential scaling factors.\n    W = _poly_weights(d, m_star)\n    ks = np.arange(1, d + 1)\n    scales = np.exp(ks * h * mu)\n\n    for i in range(s):\n        K[0] = X[i*d]\n        # Build the Krylov-like basis once per stage. The pinned code\n        # recomputes it for every sub-step here (high_p is never updated\n        # in core_1); the values produced are identical either way.\n        _build_basis(A, K, h, m_star)\n        _eval_stage(K, W, scales, X, i*d)\n    return X, 1\n\n\ndef _expm_multiply_interval_core_2(A, X, h, mu, m_star, s, q, tol):\n    \"\"\"\n    A helper function, for the case q > s and q % s > 0.\n    \"\"\"\n    d = q // s\n    j = q // d\n    r = q - d * j\n    input_shape = X.shape[1:]\n    K_shape = (m_star + 1, ) + input_shape\n    K = np.empty(K_shape, dtype=X.dtype)\n\n    W_full = _poly_weights(d, m_star)\n    ks = np.arange(1, d + 1)\n    scales_full = np.exp(ks * h * mu)\n    W_rem = W_full[:r]\n    scales_rem = scales_full[:r]\n\n    for i in range(j + 1):\n        if i < j:\n            W = W_full\n            scales = scales_full\n        else:\n            W = W_rem\n            scales = scales_rem\n        if W.shape[0] == 0:\n            # r == 0: the remainder stage covers no sub-steps.\n            break\n        K[0] = X[i*d]\n        # In the pinned code the adaptive early break may leave the highest\n        # basis rows unevaluated, but those terms are below the truncation\n        # tolerance; evaluating the full sum only changes results at the\n        # ~1e-16 relative level.\n        _build_basis(A, K, h, m_star)\n        _eval_stage(K, W, scales, X, i*d)\n    return X, 2\n",
+  "solution_sha256": "355810efd04f2d856f6965a8c7951fad62e30dbbfa569b970dd459de3e8425ca",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.sparse.linalg.expm_multiply",
+      "_expm_multiply_interval",
+      "_expm_multiply_simple"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target or its private helpers",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: expm_multiply(A, B, start=1, stop=2, num=3, endpoint=True)",
+      "ok": true
+    },
+    {
+      "name": "matches on the realistic multi-time-point call shape",
+      "ok": true
+    },
+    {
+      "name": "matches on the single-time-point default call",
+      "ok": true
+    },
+    {
+      "name": "num=1 raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "core0-few-timepoints-le-s",
+      "ok": true
+    },
+    {
+      "label": "core1-tiny",
+      "ok": true
+    },
+    {
+      "label": "core1-moderate",
+      "ok": true
+    },
+    {
+      "label": "core2-tiny",
+      "ok": true
+    },
+    {
+      "label": "core2-moderate",
+      "ok": true
+    },
+    {
+      "label": "single-timepoint-default",
+      "ok": true
+    },
+    {
+      "label": "single-timepoint-vector-B",
+      "ok": true
+    },
+    {
+      "label": "interval-vector-B",
+      "ok": true
+    },
+    {
+      "label": "endpoint-false",
+      "ok": true
+    },
+    {
+      "label": "traceA-given",
+      "ok": true
+    },
+    {
+      "label": "negative-time-range",
+      "ok": true
+    },
+    {
+      "label": "complex-dtype",
+      "ok": true
+    },
+    {
+      "label": "complex-single-timepoint",
+      "ok": true
+    },
+    {
+      "label": "csc-format",
+      "ok": true
+    },
+    {
+      "label": "old-style-sparse-matrix",
+      "ok": true
+    },
+    {
+      "label": "moderate-scale",
+      "ok": true
+    },
+    {
+      "label": "invalid:non-square-A",
+      "ok": true
+    },
+    {
+      "label": "invalid:shape-mismatch",
+      "ok": true
+    },
+    {
+      "label": "invalid:too-few-timepoints",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=700",
+      "n": 700,
+      "density": 0.02,
+      "num": 130,
+      "n0": 12,
+      "scored": true,
+      "reps": 15,
+      "reps_orig": 1,
+      "t_original_ms_mean": 865.6528,
+      "t_original_ms_std": 1.5925,
+      "t_solution_ms_mean": 47.2004,
+      "t_solution_ms_std": 0.1338,
+      "speedup": 18.3399
+    },
+    {
+      "label": "n=1000",
+      "n": 1000,
+      "density": 0.015,
+      "num": 160,
+      "n0": 14,
+      "scored": true,
+      "reps": 10,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1582.7536,
+      "t_original_ms_std": 2.2487,
+      "t_solution_ms_mean": 70.5695,
+      "t_solution_ms_std": 0.2565,
+      "speedup": 22.4283
+    },
+    {
+      "label": "n=1400",
+      "n": 1400,
+      "density": 0.01,
+      "num": 190,
+      "n0": 16,
+      "scored": true,
+      "reps": 6,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2529.609,
+      "t_original_ms_std": 1.3779,
+      "t_solution_ms_mean": 112.2876,
+      "t_solution_ms_std": 0.1776,
+      "speedup": 22.528
+    },
+    {
+      "label": "n=1900",
+      "n": 1900,
+      "density": 0.008,
+      "num": 230,
+      "n0": 18,
+      "scored": true,
+      "reps": 4,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4698.4723,
+      "t_original_ms_std": 2.7822,
+      "t_solution_ms_mean": 163.66,
+      "t_solution_ms_std": 0.3896,
+      "speedup": 28.7087
+    },
+    {
+      "label": "single-timepoint-guard",
+      "n": 2000,
+      "density": 0.01,
+      "num": null,
+      "n0": 16,
+      "scored": false,
+      "reps": 8,
+      "reps_orig": 7,
+      "t_original_ms_mean": 72.1503,
+      "t_original_ms_std": 0.0376,
+      "t_solution_ms_mean": 71.3064,
+      "t_solution_ms_std": 0.0661,
+      "speedup": 1.0118
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167347",
+    "array_job_id": "2167340",
+    "array_task_id": "4",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 64,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

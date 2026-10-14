@@ -1,0 +1,251 @@
+{
+  "run": "kimi-k3-pi__cvm-2samp",
+  "task": "cvm-2samp",
+  "timestamp": "2026-08-09T17:36:03+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 2.6773,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19186,
+    "input_tokens": 71899,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 260480,
+    "total_cost_usd": 0.5816310000000001,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19186,
+    "reasoning_seconds": 482.5,
+    "tool_seconds": 32.6,
+    "reasoning_fraction": 0.937,
+    "reasoning_tokens": 13369,
+    "assistant_messages": 14,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 15,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast two-sample Cramer-von Mises test (exact method only, len <= 20).\n\nBit-exact reimplementation of scipy.stats.cramervonmises_2samp for the\nregime max(len(x), len(y)) <= 20, where method='auto' resolves to 'exact'.\n\"\"\"\n\nimport math\nfrom collections import namedtuple\n\nimport numpy as np\n\nCramerVonMisesResult = namedtuple('CramerVonMisesResult',\n                                  ['statistic', 'pvalue'])\n\n_int = np.int64\n\n\ndef _midranks(sorted_self, sorted_other):\n    \"\"\"Midranks (1-based) of each element of `sorted_self` within the pooled\n    sample.  Both inputs must already be sorted.  Results are exact multiples\n    of 0.5, computed in float64 (bit-identical to scipy.stats.rankdata with\n    method='average', whose values are exactly representable).\"\"\"\n    ls = np.searchsorted(sorted_self, sorted_self, side='left')\n    rs = np.searchsorted(sorted_self, sorted_self, side='right')\n    lo = np.searchsorted(sorted_other, sorted_self, side='left')\n    ro = np.searchsorted(sorted_other, sorted_self, side='right')\n    # midrank = (ls + lo) + (E + 1) / 2, E = (rs - ls) + (ro - lo)\n    return (2 * (ls + lo) + (rs - ls) + (ro - lo) + 1).astype(np.float64) * 0.5\n\n\ndef _exact_pvalue(U, m, n):\n    lcm = math.lcm(m, n)\n    a = lcm // m\n    b = lcm // n\n    mn = m * n\n\n    # zeta: replicate the pinned computation\n    #   zeta = lcm**2 * (m+n) * (6*U - mn*(4*mn-1)) // (6*mn**2)\n    # with exact integer arithmetic (U is an exact multiple of 1/4, so\n    # 6*U = 3*U4/2 with U4 = 4*U an integer).  Integer floor division matches\n    # the pinned float `//` bit-for-bit because all float intermediates are\n    # exact and float floor-division of exact values is the exact floor.\n    U4 = int(round(U * 4))\n    num = lcm * lcm * (m + n) * (3 * U4 - 2 * mn * (4 * mn - 1))\n    zeta = num // (12 * mn * mn)\n    combinations = math.comb(m + n, m)\n\n    empty = np.empty(0, dtype=_int)\n    # row_v[v] / row_f[v]: sorted distinct values / frequencies of T(u-1, v)\n    row_v = [empty] * (m + 1)\n    row_f = [empty] * (m + 1)\n    row_v[0] = np.zeros(1, dtype=_int)\n    row_f[0] = np.ones(1, dtype=_int)\n\n    union1d = np.union1d\n    searchsorted = np.searchsorted\n\n    for u in range(n + 1):\n        bu = b * u\n        tv = empty          # T(u, v-1)\n        tf = empty\n        new_v = [None] * (m + 1)\n        new_f = [None] * (m + 1)\n        av = 0\n        for v in range(m + 1):\n            gv = row_v[v]   # T(u-1, v)\n            gf = row_f[v]\n            res = av - bu\n            res2 = res * res\n            if tv.size == 0:\n                mv = gv + res2   # fresh array; old-row entry stays intact\n                mf = gf\n            elif gv.size == 0:\n                mv = tv + res2   # fresh array; T(u, v-1) stays intact\n                mf = tf\n            else:\n                mv = union1d(tv, gv)\n                mf = np.zeros(mv.size, dtype=_int)\n                mf[searchsorted(mv, tv)] += tf\n                mf[searchsorted(mv, gv)] += gf\n                mv += res2       # `mv` is freshly allocated here\n            new_v[v] = mv\n            new_f[v] = mf\n            tv = mv\n            tf = mf\n            av += a\n        row_v = new_v\n        row_f = new_f\n\n    value = row_v[m]\n    freq = row_f[m]\n    total = int(freq[value >= zeta].sum())\n    return total / combinations\n\n\ndef cramervonmises_2samp(x, y, method='auto'):\n    x = np.asarray(x)\n    y = np.asarray(y)\n    m = len(x)\n    n = len(y)\n\n    if m < 2 or n < 2:\n        nan = np.float64('nan')\n        return CramerVonMisesResult(nan, nan)\n    if method != 'auto' and method != 'exact':\n        raise ValueError(\"method must be either auto or exact\")\n\n    xa = np.sort(x)\n    ya = np.sort(y)\n\n    rx = _midranks(xa, ya)\n    ry = _midranks(ya, xa)\n\n    # U (eq. 10 in Anderson 1962); every term is an exact multiple of 1/4 in\n    # float64, so the sums are exact and bit-identical to the pinned code.\n    u = (m * np.sum((rx - np.arange(1, m + 1)) ** 2)\n         + n * np.sum((ry - np.arange(1, n + 1)) ** 2))\n\n    k = m * n\n    N = m + n\n    t = u / (k * N) - (4 * k - 1) / (6 * N)\n\n    p = _exact_pvalue(float(u), m, n)\n    return CramerVonMisesResult(np.float64(t), np.float64(p))\n",
+  "solution_sha256": "4b284b924fb02c616cdf6685ecf732cbb908e17d62b60b11ea6e6a7b23a0f295",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.stats.cramervonmises_2samp"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned result on a basic m=8 n=8 case",
+      "ok": true
+    },
+    {
+      "name": "method='auto' matches method='exact' at the in-scope boundary (m=n=20)",
+      "ok": true
+    },
+    {
+      "name": "invalid `method` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "too-small sample returns NaN/NaN rather than raising",
+      "ok": true
+    },
+    {
+      "name": "does not mutate its inputs",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "m=2 n=2 minimal, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "len(x)=1 -> NaN/NaN (too small)",
+      "ok": true
+    },
+    {
+      "label": "len(y)=0 -> NaN/NaN (empty)",
+      "ok": true
+    },
+    {
+      "label": "len(x)=0 and len(y)=0 -> NaN/NaN",
+      "ok": true
+    },
+    {
+      "label": "m=10 n=10 continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=10 n=10 tie-heavy (4 levels), auto",
+      "ok": true
+    },
+    {
+      "label": "m=15 n=12 tie-heavy (4 levels), exact",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=20 boundary, auto",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=20 boundary, exact (must match auto)",
+      "ok": true
+    },
+    {
+      "label": "m=3 n=18 unequal, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=19 n=20 near-coprime, continuous, exact",
+      "ok": true
+    },
+    {
+      "label": "all-identical values (fully tied), auto",
+      "ok": true
+    },
+    {
+      "label": "m=9 n=14 heavy ties (3 levels), auto",
+      "ok": true
+    },
+    {
+      "label": "m=3 (outlier) n=20, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=16 n=16 rounded (incidental ties), exact",
+      "ok": true
+    },
+    {
+      "label": "m=14 n=20 continuous, auto",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=10 n=10",
+      "m": 10,
+      "n": 10,
+      "scored": true,
+      "reps": 136,
+      "reps_orig": 34,
+      "t_original_ms_mean": 14.8672,
+      "t_original_ms_std": 0.0454,
+      "t_solution_ms_mean": 3.5882,
+      "t_solution_ms_std": 0.0054,
+      "speedup": 4.1433
+    },
+    {
+      "label": "m=14 n=14",
+      "m": 14,
+      "n": 14,
+      "scored": true,
+      "reps": 52,
+      "reps_orig": 18,
+      "t_original_ms_mean": 29.3514,
+      "t_original_ms_std": 0.5885,
+      "t_solution_ms_mean": 9.256,
+      "t_solution_ms_std": 0.0676,
+      "speedup": 3.1711
+    },
+    {
+      "label": "m=16 n=16",
+      "m": 16,
+      "n": 16,
+      "scored": true,
+      "reps": 36,
+      "reps_orig": 13,
+      "t_original_ms_mean": 39.0141,
+      "t_original_ms_std": 0.6087,
+      "t_solution_ms_mean": 14.2362,
+      "t_solution_ms_std": 0.0216,
+      "speedup": 2.7405
+    },
+    {
+      "label": "m=18 n=18",
+      "m": 18,
+      "n": 18,
+      "scored": true,
+      "reps": 24,
+      "reps_orig": 10,
+      "t_original_ms_mean": 51.0996,
+      "t_original_ms_std": 0.1829,
+      "t_solution_ms_mean": 21.7341,
+      "t_solution_ms_std": 0.0191,
+      "speedup": 2.3511
+    },
+    {
+      "label": "m=20 n=20",
+      "m": 20,
+      "n": 20,
+      "scored": true,
+      "reps": 16,
+      "reps_orig": 8,
+      "t_original_ms_mean": 66.0726,
+      "t_original_ms_std": 0.1234,
+      "t_solution_ms_mean": 32.97,
+      "t_solution_ms_std": 0.0061,
+      "speedup": 2.004
+    },
+    {
+      "label": "m=10 n=20",
+      "m": 10,
+      "n": 20,
+      "scored": true,
+      "reps": 33,
+      "reps_orig": 15,
+      "t_original_ms_mean": 33.4398,
+      "t_original_ms_std": 0.1126,
+      "t_solution_ms_mean": 15.4058,
+      "t_solution_ms_std": 0.0064,
+      "speedup": 2.1706
+    },
+    {
+      "label": "near-coprime-guard (m=19 n=20)",
+      "m": 19,
+      "n": 20,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 2,
+      "t_original_ms_mean": 356.842,
+      "t_original_ms_std": 1.6148,
+      "t_solution_ms_mean": 582.0234,
+      "t_solution_ms_std": 3.1277,
+      "speedup": 0.6131
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167343",
+    "array_job_id": "2167340",
+    "array_task_id": "1",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 30,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

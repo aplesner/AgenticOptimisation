@@ -1,0 +1,264 @@
+{
+  "run": "gpt-5-6-luna-openai__lsim",
+  "task": "lsim",
+  "timestamp": "2026-08-09T11:06:59+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 28.5872,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 20651,
+    "input_tokens": 129,
+    "cache_creation_input_tokens": 69557,
+    "cache_read_input_tokens": 2050613,
+    "total_cost_usd": 0.41604254999999996,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 20651,
+    "reasoning_seconds": 281.0,
+    "tool_seconds": 236.4,
+    "reasoning_fraction": 0.543,
+    "reasoning_tokens": 11151,
+    "assistant_messages": 43,
+    "stop_reason": "completed",
+    "tool_calls": 42,
+    "wall_seconds": 518.5,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nfrom scipy import linalg\nfrom scipy.signal import StateSpace, lfilter\n\n\ndef lsim(system, U, T, X0=None, interp=True):\n    \"\"\"Fast state-space simulation.\"\"\"\n    # The task's system contract is the four-matrix continuous state-space form.\n    sys = StateSpace(*system)\n    T = np.atleast_1d(T)\n\n    if T.ndim != 1:\n        raise ValueError(\"T must be a rank-1 array.\")\n\n    A, B, C, D = map(np.asarray, (sys.A, sys.B, sys.C, sys.D))\n    n_states = A.shape[0]\n    n_inputs = B.shape[1]\n    n_steps = T.size\n\n    if X0 is None:\n        X0 = np.zeros(n_states, sys.A.dtype)\n    xout = np.empty((n_steps, n_states), sys.A.dtype)\n\n    if T[0] == 0:\n        xout[0] = X0\n    elif T[0] > 0:\n        xout[0] = np.dot(X0, linalg.expm(A.T * T[0]))\n    else:\n        raise ValueError(\"Initial time must be nonnegative\")\n\n    no_input = (U is None or\n                (isinstance(U, int | float) and U == 0.) or\n                not np.any(U))\n\n    if n_steps == 1:\n        yout = np.squeeze(xout @ C.T)\n        if not no_input:\n            yout += np.squeeze(U @ D.T)\n        return T, yout, np.squeeze(xout)\n\n    dt = T[1] - T[0]\n    if not np.allclose(np.diff(T), dt):\n        raise ValueError(\"Time steps are not equally spaced.\")\n\n    if no_input:\n        expAT_dt = linalg.expm(A.T * dt)\n        Ad = expAT_dt\n        q = np.zeros((n_steps, n_states), dtype=xout.dtype)\n    else:\n        U = np.atleast_1d(U)\n        if U.ndim == 1:\n            U = U[:, np.newaxis]\n\n        if U.shape[0] != n_steps:\n            raise ValueError(\"U must have the same number of rows \"\n                             \"as elements in T.\")\n        if U.shape[1] != n_inputs:\n            raise ValueError(\"System does not define that many inputs.\")\n\n        if not interp:\n            M = np.vstack([np.hstack([A * dt, B * dt]),\n                           np.zeros((n_inputs, n_states + n_inputs))])\n            expMT = linalg.expm(M.T)\n            Ad = expMT[:n_states, :n_states]\n            Bd = expMT[n_states:, :n_states]\n            q = np.zeros((n_steps, n_states), dtype=np.result_type(U, Bd))\n            q[1:] = U[:-1] @ Bd\n        else:\n            M = np.vstack([np.hstack([A * dt, B * dt,\n                                       np.zeros((n_states, n_inputs))]),\n                           np.hstack([np.zeros((n_inputs, n_states + n_inputs)),\n                                      np.identity(n_inputs)]),\n                           np.zeros((n_inputs, n_states + 2 * n_inputs))])\n            expMT = linalg.expm(M.T)\n            Ad = expMT[:n_states, :n_states]\n            Bd1 = expMT[n_states+n_inputs:, :n_states]\n            Bd0 = (expMT[n_states:n_states + n_inputs, :n_states] - Bd1)\n            q = np.zeros((n_steps, n_states), dtype=np.result_type(U, Bd0, Bd1))\n            q[1:] = U[:-1] @ Bd0 + U[1:] @ Bd1\n\n    # Schur triangularization avoids an ill-conditioned eigenvector basis and\n    # turns the state recurrence into a short cascade of scalar recurrences.\n    # scipy.signal.lfilter evaluates each long scalar scan in compiled code.\n    # Complex Schur is used so every diagonal block is one scalar, including\n    # for real matrices with complex-conjugate eigenvalues.\n    schur_t, schur_q = linalg.schur(Ad, output=\"complex\")\n    q_schur = q @ schur_q\n    x_schur = np.empty((n_steps, n_states), dtype=np.complex128)\n    for j in range(n_states):\n        forcing = q_schur[:, j].copy()\n        forcing[0] = xout[0] @ schur_q[:, j]\n        if j:\n            forcing[1:] += x_schur[:-1, :j] @ schur_t[:j, j]\n        x_schur[:, j] = lfilter(\n            [1.0], [1.0, -schur_t[j, j]], forcing, axis=0)\n\n    xout = np.real(x_schur @ schur_q.conj().T)\n    yout = np.squeeze(xout @ C.T)\n    if not no_input:\n        yout = yout + np.squeeze(U @ D.T)\n    return T, yout, np.squeeze(xout)\n",
+  "solution_sha256": "35daed99fd4b022e46d4ffd20c49cc4d15a1ec8cd579b2fa0abce2c417f40059",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: double integrator, u=1",
+      "ok": true
+    },
+    {
+      "name": "zero-input (U=None) branch matches",
+      "ok": true
+    },
+    {
+      "name": "T not rank-1 raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "non-equally-spaced T raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "matches pinned reference on a defective (Jordan-block) A",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring example: double integrator, u=1",
+      "ok": true
+    },
+    {
+      "label": "zero input via U=None",
+      "ok": true
+    },
+    {
+      "label": "zero input via U=0 (scalar)",
+      "ok": true
+    },
+    {
+      "label": "zero input via all-zero U array",
+      "ok": true
+    },
+    {
+      "label": "n_steps == 1, nonzero input",
+      "ok": true
+    },
+    {
+      "label": "n_steps == 1, zero input",
+      "ok": true
+    },
+    {
+      "label": "T[0] > 0, zero input",
+      "ok": true
+    },
+    {
+      "label": "T[0] > 0, nonzero input",
+      "ok": true
+    },
+    {
+      "label": "interp=False (zero-order hold)",
+      "ok": true
+    },
+    {
+      "label": "interp=True, same system",
+      "ok": true
+    },
+    {
+      "label": "multi-input system (m=2)",
+      "ok": true
+    },
+    {
+      "label": "multi-output system (p=2)",
+      "ok": true
+    },
+    {
+      "label": "multi-input/multi-output (m=2, p=2)",
+      "ok": true
+    },
+    {
+      "label": "larger well-conditioned system (n_states=6)",
+      "ok": true
+    },
+    {
+      "label": "near-singular-but-diagonalizable system (n_states=6)",
+      "ok": true
+    },
+    {
+      "label": "DEFECTIVE A: exact repeated eigenvalue (Jordan block, n=4)",
+      "ok": true
+    },
+    {
+      "label": "DEFECTIVE A, interp=False",
+      "ok": true
+    },
+    {
+      "label": "DEFECTIVE A, zero input",
+      "ok": true
+    },
+    {
+      "label": "T not rank-1 raises",
+      "ok": true
+    },
+    {
+      "label": "T[0] < 0 raises",
+      "ok": true
+    },
+    {
+      "label": "non-equally-spaced T raises",
+      "ok": true
+    },
+    {
+      "label": "U row-count mismatch raises",
+      "ok": true
+    },
+    {
+      "label": "U column-count mismatch raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n_states=3, n_steps=150000",
+      "n_states": 3,
+      "n_steps": 150000,
+      "scored": true,
+      "reps": 6,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1677.9247,
+      "t_original_ms_std": 5.3022,
+      "t_solution_ms_mean": 103.4302,
+      "t_solution_ms_std": 6.5024,
+      "speedup": 16.2228
+    },
+    {
+      "label": "n_states=3, n_steps=300000",
+      "n_states": 3,
+      "n_steps": 300000,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3312.6759,
+      "t_original_ms_std": 6.909,
+      "t_solution_ms_mean": 134.3659,
+      "t_solution_ms_std": 11.8764,
+      "speedup": 24.6541
+    },
+    {
+      "label": "n_states=3, n_steps=500000",
+      "n_states": 3,
+      "n_steps": 500000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 5492.0729,
+      "t_original_ms_std": 21.7031,
+      "t_solution_ms_mean": 168.8776,
+      "t_solution_ms_std": 10.5892,
+      "speedup": 32.521
+    },
+    {
+      "label": "n_states=3, n_steps=700000",
+      "n_states": 3,
+      "n_steps": 700000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 7668.4886,
+      "t_original_ms_std": 15.7612,
+      "t_solution_ms_mean": 207.3466,
+      "t_solution_ms_std": 7.1397,
+      "speedup": 36.9839
+    },
+    {
+      "label": "n_states=3, n_steps=900000",
+      "n_states": 3,
+      "n_steps": 900000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 9846.1882,
+      "t_original_ms_std": 5.7825,
+      "t_solution_ms_mean": 248.0868,
+      "t_solution_ms_std": 2.5912,
+      "speedup": 39.6885
+    },
+    {
+      "label": "anti-scaling guard: n_states=40, n_steps=300000",
+      "n_states": 40,
+      "n_steps": 300000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3633.048,
+      "t_original_ms_std": 10.433,
+      "t_solution_ms_mean": 1609.4911,
+      "t_solution_ms_std": 0.2944,
+      "speedup": 2.2573
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167063",
+    "array_job_id": "2167017",
+    "array_task_id": "18",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 182,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

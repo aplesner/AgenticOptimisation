@@ -213,6 +213,85 @@ def event_phase(harness, etype, evt):
     return None
 
 
+def tool_boundary(harness, etype, evt):
+    """Return 'start' when a tool call begins executing, 'end' when it
+    finishes, else None. Used only by the stall guard, never for accounting.
+
+    pi is the case that matters and the case that is exact: it brackets every
+    tool call with `tool_execution_start` / `tool_execution_end` top-level
+    events. Measured behavior in between is total silence -- a 90 s `sleep`
+    produced one `tool_execution_update` at t+0 and then nothing until the end
+    event 90 s later -- so a stall can only be timed from the start event, and
+    absence of output proves nothing on its own.
+    """
+    if harness == "pi":
+        if etype == "tool_execution_start":
+            return "start"
+        if etype == "tool_execution_end":
+            return "end"
+        return None
+
+    if harness == "claude-code":
+        # No dedicated tool events: a tool_use block in an assistant message
+        # starts one, and the tool_result in the following user message ends it.
+        if etype == "assistant":
+            for block in (evt.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    return "start"
+        elif etype == "user":
+            for block in (evt.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    return "end"
+        return None
+
+    if harness == "codex":
+        # Best-effort: codex's item schema varies by version, so key off the
+        # started/completed suffix of an item that looks like a tool.
+        et = _flatten_type_string(evt)
+        if not any(k in et for k in ("command", "exec", "patch", "tool")):
+            return None
+        if "started" in et:
+            return "start"
+        if "completed" in et or "failed" in et:
+            return "end"
+        return None
+
+    # cline enforces its own timeout via `-t` and delegates to a hub daemon
+    # whose children are not ours to reap; leave it alone.
+    return None
+
+
+def _descendants(pid):
+    """Every transitive child of `pid`, excluding `pid` itself.
+
+    Reads the full process table once and walks it, rather than shelling out
+    per level, so the snapshot is consistent.
+    """
+    try:
+        out = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True,
+                             text=True, timeout=10).stdout
+    except Exception:
+        return []
+    children = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        try:
+            child, parent = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        children.setdefault(parent, []).append(child)
+    found, queue = [], list(children.get(pid, []))
+    while queue:
+        p = queue.pop()
+        if p in found or p == pid:
+            continue
+        found.append(p)
+        queue.extend(children.get(p, []))
+    return found
+
+
 def _event_epoch(harness, evt):
     """Return the event's own wall-clock timestamp (epoch seconds) if it
     carries one, else None. cline stamps every event with an ISO-8601 'ts';
@@ -395,6 +474,12 @@ def _parse_event_pi(evt, etype, stats, emit, args):
     if etype == "message_end":
         msg = evt.get("message") or {}
         if msg.get("role") == "assistant":
+            error_message = msg.get("errorMessage")
+            if msg.get("stopReason") == "error" or error_message:
+                stats["harness_error"] = error_message or "pi model request failed"
+                stats["stop_reason"] = "harness_error"
+                emit("❌", _clip(stats["harness_error"], args.max_chars))
+
             usage = msg.get("usage") or {}
             out = usage.get("output") or 0
             inp = usage.get("input") or 0
@@ -548,6 +633,31 @@ def main():
                         "CLI to flush its final authoritative usage event "
                         "(claude-code's result, cline's run_result) before "
                         "hard-killing the process group")
+    p.add_argument("--tool-stall-seconds", type=int, default=600,
+                   help="kill a tool call that has been executing this long "
+                        "without finishing, so the harness hands the model an "
+                        "error and the run continues. 0 disables the guard. "
+                        "Must stay well above the slowest legitimate tool call "
+                        "(agents on this benchmark run their own timing loops, "
+                        "which take minutes).")
+    p.add_argument("--stream-silence-seconds", type=int, default=3600,
+                   help="stop the run when NO event of any kind has arrived for "
+                        "this long AND no tool call is in flight -- i.e. the "
+                        "model stream itself is dead rather than a tool being "
+                        "slow. Only applies when no tool is executing, because "
+                        "a running tool is legitimately silent for its whole "
+                        "duration (that case is --tool-stall-seconds). 0 "
+                        "disables. KEEP THIS VERY HIGH: measured legitimate "
+                        "silences on live v2 runs reached 1606 s, 889 s and "
+                        "601 s with no tool running and full recovery after "
+                        "(one kimi run went quiet for 26.8 min and then "
+                        "delivered 48k tokens at once). A short value kills "
+                        "healthy runs, which corrupts results; a long one only "
+                        "wastes some wall clock, which does not.")
+    p.add_argument("--max-tool-stalls", type=int, default=25,
+                   help="stop the run after this many stalled tool calls have "
+                        "been killed; a model stuck in a retry loop would "
+                        "otherwise stall indefinitely under an unbudgeted run")
     p.add_argument("--stats-out", default="/workspace/agent_stats.json")
     p.add_argument("--quiet", action="store_true",
                    help="only print budget/summary lines, not the agent trace")
@@ -594,11 +704,25 @@ def main():
         "reasoning_tokens": None,
         "assistant_messages": 0,
         "stop_reason": "completed",
+        # Stall guard: tool calls killed for exceeding --tool-stall-seconds.
+        # A non-zero count means this run was assisted and should be read as
+        # such -- but assisted uniformly and automatically, unlike the ad-hoc
+        # external watchdog it replaces, which ran for one model only.
+        "tool_stalls": 0,
+        "tool_stall_events": [],
+        "budget_tool_stall_seconds": args.tool_stall_seconds,
+        "budget_stream_silence_seconds": args.stream_silence_seconds,
     }
     start = time.monotonic()
 
     stderr_log = open(os.path.join(args.workdir, "agent_stderr.log"), "w")
+    # stdin=DEVNULL, not inherited: `start_new_session=True` leaves the agent
+    # with no controlling terminal, so an inherited-but-idle stdin (a pipe, a
+    # closed tty) can leave the CLI blocked on a read with no events emitted at
+    # all -- observed as a run that burns its entire wall clock and reports
+    # zero tokens and zero tool calls. Nothing here ever feeds the agent stdin.
     proc = subprocess.Popen(cmd, cwd=args.workdir,
+                            stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE,
                             stderr=stderr_log,
                             text=True, start_new_session=True)
@@ -700,6 +824,77 @@ def main():
         if not args.quiet:
             print(stamp(), *parts, flush=True)
 
+    # ---- stall guard -----------------------------------------------------
+    # A tool call that never returns used to consume the entire wall clock and
+    # report `time_budget_exceeded`, which is indistinguishable from "the model
+    # was slow" -- that is what cost deepseek three of four runs, and what
+    # forced an external, deepseek-only watchdog that made its surviving number
+    # an assisted one. The fix is to kill the hung *child*, not the agent: the
+    # harness sees its subprocess die, hands the model an error as the tool
+    # result, and the run carries on. Applied to every run, so no model is
+    # quietly given help another did not get.
+    tool_state = {"started": None, "seq": 0}
+    stream_state = {"last": time.monotonic()}
+    stall_stop = threading.Event()
+
+    def stall_watchdog():
+        while not stall_stop.wait(5.0):
+            started = tool_state["started"]
+            if started is None:
+                # No tool executing, so silence here means the model stream
+                # itself has died -- the connection stays open and simply
+                # stops delivering, with no error event to notice. Killing a
+                # child cannot help (there is none), so end the run and let
+                # sweep.sh retry it. Observed live: a kimi session sat at 6%
+                # CPU with zero children and zero events for 25 minutes, and
+                # would otherwise have burned the full 7200 s runaway guard.
+                # This is very likely the v1 mstats-kendalltau run that lost
+                # 407.8 s of 600 s to neither reasoning nor tools.
+                quiet = time.monotonic() - stream_state["last"]
+                if (args.stream_silence_seconds > 0
+                        and quiet >= args.stream_silence_seconds
+                        and not shutdown_state["graceful_started"]):
+                    print(f"{stamp()} [runner] no events for {quiet:.0f}s with no "
+                          f"tool running — model stream is dead, stopping",
+                          flush=True)
+                    stats["stream_stalled_seconds"] = round(quiet, 1)
+                    graceful_stop("stream_stalled")
+                    return
+                continue
+            elapsed = time.monotonic() - started
+            if elapsed < args.tool_stall_seconds:
+                continue
+            victims = _descendants(proc.pid)
+            print(f"{stamp()} [runner] tool call stalled {elapsed:.0f}s "
+                  f"(> {args.tool_stall_seconds}s) — killing "
+                  f"{len(victims)} descendant process(es)", flush=True)
+            for pid in victims:
+                for sig in (signal.SIGKILL,):
+                    try:
+                        os.kill(pid, sig)
+                    except OSError:
+                        pass
+            stats["tool_stalls"] += 1
+            stats["tool_stall_events"].append({
+                "at_wall_seconds": round(time.monotonic() - start, 1),
+                "stalled_seconds": round(elapsed, 1),
+                "killed_pids": victims,
+            })
+            # Clear it here rather than waiting for the harness's end event:
+            # if the kill does not actually unblock the tool, the next check
+            # would otherwise fire every 5 s forever.
+            tool_state["started"] = None
+            if stats["tool_stalls"] >= args.max_tool_stalls:
+                print(f"{stamp()} [runner] {stats['tool_stalls']} stalled tool "
+                      f"calls — giving up on this run", flush=True)
+                graceful_stop("tool_stall_limit")
+                return
+
+    watchdog = None
+    if args.tool_stall_seconds > 0:
+        watchdog = threading.Thread(target=stall_watchdog, daemon=True)
+        watchdog.start()
+
     # Gap accounting: attribute the wall-time between events to model reasoning
     # vs tool execution. Most harnesses use our own read clock and attribute
     # each gap to the CURRENT event's phase (the work that produced it). cline
@@ -723,6 +918,14 @@ def main():
                 continue
             etype = evt.get("type")
             phase = event_phase(args.harness, etype, evt)
+
+            stream_state["last"] = time.monotonic()
+            boundary = tool_boundary(args.harness, etype, evt)
+            if boundary == "start":
+                tool_state["started"] = time.monotonic()
+                tool_state["seq"] += 1
+            elif boundary == "end":
+                tool_state["started"] = None
 
             if args.harness == "cline":
                 ep = _event_epoch("cline", evt)
@@ -772,6 +975,7 @@ def main():
         hard_kill()
     finally:
         timer.cancel()
+        stall_stop.set()
         # If the process exited on its own during the grace window, cancel the
         # pending hard-kill timer so it doesn't fire (and kill nothing / log
         # spuriously) after this function has already moved on.
@@ -824,10 +1028,18 @@ def main():
           f"{cost_s} | "
           f"reason {stats['reasoning_seconds']}s / tool {stats['tool_seconds']}s | "
           f"{stats['wall_seconds']}s | "
-          f"{stats.get('num_turns', '?')} turns", flush=True)
+          f"{stats.get('num_turns', '?')} turns"
+          + (f" | {stats['tool_stalls']} stalled tool call(s) killed"
+             if stats["tool_stalls"] else ""), flush=True)
     solution = os.path.join(args.workdir, "solution.py")
     print(f"[runner] solution.py {'present' if os.path.exists(solution) else 'MISSING'}",
           flush=True)
+    # Exit non-zero on anything that makes this run unrepresentative of the
+    # model, so sweep.sh retries it instead of scoring a truncated session.
+    # Both of these are infrastructure faults: a provider error, or a stream
+    # that stopped delivering. Neither says anything about the model.
+    if stats.get("harness_error") or stats["stop_reason"] == "stream_stalled":
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

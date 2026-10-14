@@ -1,0 +1,217 @@
+{
+  "run": "kimi-k3-pi__quad-vec",
+  "task": "quad-vec",
+  "timestamp": "2026-08-09T18:08:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.8503,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 42110,
+    "input_tokens": 148126,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 1347920,
+    "total_cost_usd": 1.480404,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 42110,
+    "reasoning_seconds": 572.6,
+    "tool_seconds": 26.6,
+    "reasoning_fraction": 0.956,
+    "reasoning_tokens": 22925,
+    "assistant_messages": 34,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 34,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of scipy.integrate.quad_vec (finite intervals,\nGauss-Kronrod 21-point rule), faithful to the pinned algorithm's adaptive\nsubdivision behavior.\n\nSpeedups vs the pinned implementation:\n  * The per-abscissa Python accumulation loop in _quadrature_gk is replaced\n    by vectorized NumPy contractions for array-valued integrands (the f\n    evaluations themselves remain one scalar x at a time, as required).\n  * Scalar-valued integrands keep the exact pinned arithmetic.\n  * The adaptive loop drops MapWrapper / LRUDict / copy.copy bookkeeping in\n    favor of a plain dict cache and direct heapq operations, while making\n    identical subdivision/termination decisions.\n\"\"\"\n\nimport sys\nimport heapq\n\nimport numpy as np\n\n\nclass _Bunch:\n    def __init__(self, **kwargs):\n        self.__keys = kwargs.keys()\n        self.__dict__.update(**kwargs)\n\n    def __repr__(self):\n        key_value_pairs = ', '.join(\n            f'{k}={repr(self.__dict__[k])}' for k in self.__keys\n        )\n        return f\"_Bunch({key_value_pairs})\"\n\n\ndef _max_norm(x):\n    return np.amax(abs(x))\n\n\n# Gauss-Kronrod 21-point abscissas on [-1, 1]\n_X21 = (0.995657163025808080735527280689003,\n        0.973906528517171720077964012084452,\n        0.930157491355708226001207180059508,\n        0.865063366688984510732096688423493,\n        0.780817726586416897063717578345042,\n        0.679409568299024406234327365114874,\n        0.562757134668604683339000099272694,\n        0.433395394129247190799265943165784,\n        0.294392862701460198131126603103866,\n        0.148874338981631210884826001129720,\n        0,\n        -0.148874338981631210884826001129720,\n        -0.294392862701460198131126603103866,\n        -0.433395394129247190799265943165784,\n        -0.562757134668604683339000099272694,\n        -0.679409568299024406234327365114874,\n        -0.780817726586416897063717578345042,\n        -0.865063366688984510732096688423493,\n        -0.930157491355708226001207180059508,\n        -0.973906528517171720077964012084452,\n        -0.995657163025808080735527280689003)\n\n# 10-point Gauss weights\n_W21 = (0.066671344308688137593568809893332,\n        0.149451349150580593145776339657697,\n        0.219086362515982043995534934228163,\n        0.269266719309996355091226921569469,\n        0.295524224714752870173892994651338,\n        0.295524224714752870173892994651338,\n        0.269266719309996355091226921569469,\n        0.219086362515982043995534934228163,\n        0.149451349150580593145776339657697,\n        0.066671344308688137593568809893332)\n\n# 21-point Kronrod weights\n_V21 = (0.011694638867371874278064396062192,\n        0.032558162307964727478818972459390,\n        0.054755896574351996031381300244580,\n        0.075039674810919952767043140916190,\n        0.093125454583697605535065465083366,\n        0.109387158802297641899210590325805,\n        0.123491976262065851077958109831074,\n        0.134709217311473325928054001771707,\n        0.142775938577060080797094273138717,\n        0.147739104901338491374841515972068,\n        0.149445554002916905664936468389821,\n        0.147739104901338491374841515972068,\n        0.142775938577060080797094273138717,\n        0.134709217311473325928054001771707,\n        0.123491976262065851077958109831074,\n        0.109387158802297641899210590325805,\n        0.093125454583697605535065465083366,\n        0.075039674810919952767043140916190,\n        0.054755896574351996031381300244580,\n        0.032558162307964727478818972459390,\n        0.011694638867371874278064396062192)\n\n_X21_NP = np.array(_X21)\n_V21_NP = np.array(_V21)\n_W21_NP = np.array(_W21)\n\n_EPS = sys.float_info.epsilon\n_FMIN = sys.float_info.min\n\n\ndef _norm2_real(x):\n    # matches np.linalg.norm for real 1-D arrays\n    return np.sqrt(np.dot(x, x))\n\n\ndef _norm2_cplx(x):\n    # matches np.linalg.norm for complex 1-D arrays\n    return np.sqrt(np.dot(x.real, x.real) + np.dot(x.imag, x.imag))\n\n\ndef _gk21_py(a, b, f, norm_func):\n    \"\"\"Gauss-Kronrod 21 quadrature, exact port of the pinned arithmetic\n    (used for scalar-valued f and for the type-detecting first call).\"\"\"\n    x = _X21\n    w = _W21\n    v = _V21\n\n    fv = [0.0] * 21\n\n    c = 0.5 * (a + b)\n    h = 0.5 * (b - a)\n\n    # Gauss-Kronrod\n    s_k = 0.0\n    s_k_abs = 0.0\n    i = 0\n    for xi, vv in zip(x, v):\n        ff = f(c + h * xi)\n        fv[i] = ff\n        i += 1\n\n        # \\int f(x)\n        s_k += vv * ff\n        # \\int |f(x)|\n        s_k_abs += vv * abs(ff)\n\n    # Gauss\n    s_g = 0.0\n    for i in range(10):\n        s_g += w[i] * fv[2 * i + 1]\n\n    # Quadrature of abs-deviation from average\n    s_k_dabs = 0.0\n    y0 = s_k / 2.0\n    for i in range(21):\n        # \\int |f(x) - y0|\n        s_k_dabs += v[i] * abs(fv[i] - y0)\n\n    # Use similar error estimation as quadpack\n    err = float(norm_func((s_k - s_g) * h))\n    dabs = float(norm_func(s_k_dabs * h))\n    if dabs != 0 and err != 0:\n        err = dabs * min(1.0, (200 * err / dabs) ** 1.5)\n\n    round_err = float(norm_func(50 * _EPS * h * s_k_abs))\n\n    if round_err > _FMIN:\n        err = max(err, round_err)\n\n    return h * s_k, err, round_err\n\n\ndef quad_vec(f, a, b, epsabs=1e-200, epsrel=1e-8, norm='2',\n             full_output=False):\n    a = float(a)\n    b = float(b)\n\n    if callable(norm):\n        norm_func = norm\n    else:\n        norm_func = {None: _max_norm,\n                     'max': _max_norm,\n                     '2': np.linalg.norm}[norm]\n\n    # First quadrature on the whole interval.  This doubles as detection of\n    # whether f returns scalars or arrays (exactly like the pinned code's\n    # isinstance specialization on the first initial interval).\n    ig, err0, rnd = _gk21_py(a, b, f, norm_func)\n    neval = 21\n\n    global_integral = ig\n    global_error = float(err0)\n    rounding_error = float(rnd)\n\n    if isinstance(ig, (float, complex)):\n        # Scalar specialization (mirrors pinned code)\n        if norm_func is _max_norm or norm_func is np.linalg.norm:\n            nf = abs\n        else:\n            nf = norm_func\n\n        def gk(x1, x2):\n            return _gk21_py(x1, x2, f, nf)\n\n        norm_func = nf\n    else:\n        # Array-valued f: vectorized accumulation.  f is still called with\n        # one scalar x at a time, results are stacked into a preallocated\n        # buffer and contracted with the rule weights via NumPy matmul.\n        fshape = np.shape(ig)\n        dtype = np.result_type(np.asarray(ig).dtype, np.float64)\n        fv_buf = np.empty((21,) + fshape, dtype=dtype)\n        fv2 = fv_buf.reshape(21, -1)\n        k = fv2.shape[1]\n        absbuf = np.empty_like(fv2, dtype=fv2.real.dtype)\n        subbuf = np.empty_like(fv2)\n        # stacked rule weights: row 0 = Kronrod 21 (s_k),\n        # row 1 = Gauss 10 embedded at odd abscissa indices (s_g)\n        w2 = np.zeros((2, 21))\n        w2[0] = _V21_NP\n        w2[1, 1::2] = _W21_NP\n        v = _V21_NP\n        xt = _X21\n        # fast 1-D norm specializations (identical semantics to the pinned\n        # np.linalg.norm / _max_norm on 1-D arrays)\n        if len(fshape) == 1 and norm_func is np.linalg.norm:\n            nf = _norm2_cplx if np.issubdtype(dtype, np.complexfloating) \\\n                else _norm2_real\n        else:\n            nf = norm_func\n        need_reshape = fshape != (k,)\n        norm_func = nf  # identical values on 1-D outputs, less overhead\n\n        def gk(x1, x2):\n            c = 0.5 * (x1 + x2)\n            h = 0.5 * (x2 - x1)\n            fvs = fv_buf\n            for i in range(21):\n                fvs[i] = f(c + h * xt[i])\n            fv = fv2\n            s_k, s_g = w2 @ fv\n            s_k_abs = v @ np.abs(fv, out=absbuf)\n            np.subtract(fv, 0.5 * s_k, out=subbuf)\n            s_k_dabs = v @ np.abs(subbuf, out=absbuf)\n\n            if need_reshape:\n                s_k_sh = s_k.reshape(fshape)\n                s_g_sh = s_g.reshape(fshape)\n                s_k_dabs_sh = s_k_dabs.reshape(fshape)\n                s_k_abs_sh = s_k_abs.reshape(fshape)\n            else:\n                s_k_sh = s_k\n                s_g_sh = s_g\n                s_k_dabs_sh = s_k_dabs\n                s_k_abs_sh = s_k_abs\n\n            err = float(nf((s_k_sh - s_g_sh) * h))\n            dabs = float(nf(s_k_dabs_sh * h))\n            if dabs != 0.0 and err != 0.0:\n                err = dabs * min(1.0, (200.0 * err / dabs) ** 1.5)\n\n            round_err = float(nf(50 * _EPS * h * s_k_abs_sh))\n            if round_err > _FMIN:\n                err = max(err, round_err)\n\n            return h * s_k_sh, err, round_err\n\n    interval_cache = {(a, b): ig.copy() if isinstance(ig, np.ndarray) else ig}\n    intervals = [(-float(err0), a, b)]\n\n    CONVERGED = 0\n    NOT_CONVERGED = 1\n    ROUNDING_ERROR = 2\n    NOT_A_NUMBER = 3\n\n    status_msg = {\n        CONVERGED: \"Target precision reached.\",\n        NOT_CONVERGED: \"Target precision not reached.\",\n        ROUNDING_ERROR: (\"Target precision could not be reached due to \"\n                         \"rounding error.\"),\n        NOT_A_NUMBER: \"Non-finite values encountered.\"\n    }\n\n    heappush = heapq.heappush\n    heappop = heapq.heappop\n    cache_pop = interval_cache.pop\n    parallel_count = 128\n    limit = 10000\n    min_intervals = 2\n\n    ier = NOT_CONVERGED\n\n    while intervals and len(intervals) < limit:\n        # Select intervals with largest errors for subdivision\n        tol = max(epsabs, epsrel * norm_func(global_integral))\n\n        to_process = []\n        err_sum = 0.0\n        for j in range(parallel_count):\n            if not intervals:\n                break\n\n            if j > 0 and err_sum > global_error - tol / 8:\n                # avoid unnecessary parallel splitting\n                break\n\n            neg_old_err, a1, b1 = heappop(intervals)\n            old_int = cache_pop((a1, b1), None)\n            to_process.append((-neg_old_err, a1, b1, old_int))\n            err_sum -= neg_old_err\n\n        # Subdivide intervals\n        for old_err, a1, b1, old_int in to_process:\n            c = 0.5 * (a1 + b1)\n\n            s1, err1, round1 = gk(a1, c)\n            s2, err2, round2 = gk(c, b1)\n            neval += 42\n            if old_int is None:\n                old_int, _, _ = gk(a1, b1)\n                neval += 21\n\n            global_integral += s1 + s2 - old_int\n            global_error += err1 + err2 - old_err\n            rounding_error += round1 + round2\n\n            interval_cache[(a1, c)] = s1\n            interval_cache[(c, b1)] = s2\n            heappush(intervals, (-err1, a1, c))\n            heappush(intervals, (-err2, c, b1))\n\n        # Termination check\n        if len(intervals) >= min_intervals:\n            tol = max(epsabs, epsrel * norm_func(global_integral))\n            if global_error < tol / 8:\n                ier = CONVERGED\n                break\n            if global_error < rounding_error:\n                ier = ROUNDING_ERROR\n                break\n\n        if not (np.isfinite(global_error) and np.isfinite(rounding_error)):\n            ier = NOT_A_NUMBER\n            break\n\n    res = global_integral\n    err = global_error + rounding_error\n\n    if full_output:\n        res_arr = np.asarray(res)\n        dummy = np.full(res_arr.shape, np.nan, dtype=res_arr.dtype)\n        integrals = np.array([interval_cache.get((z[1], z[2]), dummy)\n                              for z in intervals], dtype=res_arr.dtype)\n        errors = np.array([-z[0] for z in intervals])\n        intervals_arr = np.array([[z[1], z[2]] for z in intervals])\n\n        info = _Bunch(neval=neval,\n                      success=(ier == CONVERGED),\n                      status=ier,\n                      message=status_msg[ier],\n                      intervals=intervals_arr,\n                      integrals=integrals,\n                      errors=errors)\n        return (res, err, info)\n    else:\n        return (res, err)\n",
+  "solution_sha256": "3378b0227a63280a20f7ce9948f58de6a465c008298d9e9cfd6af7bb1a122039",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.integrate.quad_vec",
+      "integrate.quad_vec"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches the docstring example (vector output, d=30)",
+      "ok": true
+    },
+    {
+      "name": "plain float integrand returns a plain float (not an array)",
+      "ok": true
+    },
+    {
+      "name": "full_output=True exposes matching info fields",
+      "ok": true
+    },
+    {
+      "name": "reversed bounds (b < a) match the pinned behavior",
+      "ok": true
+    },
+    {
+      "name": "zero-width interval (a == b) matches the pinned behavior",
+      "ok": true
+    },
+    {
+      "name": "norm='max' selects the same error norm as the pinned code",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring example (d=30, [0,2], default tol)",
+      "ok": true
+    },
+    {
+      "label": "d=1 vector edge case",
+      "ok": true
+    },
+    {
+      "label": "loose epsrel (1e-3)",
+      "ok": true
+    },
+    {
+      "label": "tight epsabs binding (loose epsrel)",
+      "ok": true
+    },
+    {
+      "label": "norm='max'",
+      "ok": true
+    },
+    {
+      "label": "reversed bounds (b<a)",
+      "ok": true
+    },
+    {
+      "label": "zero-width interval (a==b)",
+      "ok": true
+    },
+    {
+      "label": "full_output=True (d=20)",
+      "ok": true
+    },
+    {
+      "label": "larger vector, tighter tolerance (d=200, epsrel=1e-10)",
+      "ok": true
+    },
+    {
+      "label": "neval-check: d=1",
+      "ok": true
+    },
+    {
+      "label": "neval-check: d=10",
+      "ok": true
+    },
+    {
+      "label": "neval-check: d=100",
+      "ok": true
+    },
+    {
+      "label": "neval-check: d=1000",
+      "ok": true
+    },
+    {
+      "label": "neval-check: expensive-integrand guard (d=10, ~3000 sin()/call)",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "d=1",
+      "d": 1,
+      "scored": true,
+      "reps_orig": 364,
+      "reps": 698,
+      "t_original_ms_mean": 1.3554,
+      "t_original_ms_std": 0.0026,
+      "t_solution_ms_mean": 0.6773,
+      "t_solution_ms_std": 0.001,
+      "speedup": 2.0012
+    },
+    {
+      "label": "d=10",
+      "d": 10,
+      "scored": true,
+      "reps_orig": 42,
+      "reps": 98,
+      "t_original_ms_mean": 12.1032,
+      "t_original_ms_std": 0.0279,
+      "t_solution_ms_mean": 5.0302,
+      "t_solution_ms_std": 0.0424,
+      "speedup": 2.4061
+    },
+    {
+      "label": "d=100",
+      "d": 100,
+      "scored": true,
+      "reps_orig": 30,
+      "reps": 58,
+      "t_original_ms_mean": 16.7035,
+      "t_original_ms_std": 0.0712,
+      "t_solution_ms_mean": 8.6678,
+      "t_solution_ms_std": 0.0121,
+      "speedup": 1.9271
+    },
+    {
+      "label": "d=1000",
+      "d": 1000,
+      "scored": true,
+      "reps_orig": 11,
+      "reps": 14,
+      "t_original_ms_mean": 47.515,
+      "t_original_ms_std": 0.0561,
+      "t_solution_ms_mean": 37.614,
+      "t_solution_ms_std": 0.0344,
+      "speedup": 1.2632
+    },
+    {
+      "label": "expensive-integrand guard (d=10, ~3000 sin()/call)",
+      "d": 10,
+      "scored": false,
+      "reps_orig": 2,
+      "reps": 2,
+      "t_original_ms_mean": 337.4072,
+      "t_original_ms_std": 0.1711,
+      "t_solution_ms_mean": 329.6925,
+      "t_solution_ms_std": 0.1549,
+      "speedup": 1.0234
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167371",
+    "array_job_id": "2167340",
+    "array_task_id": "18",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 21,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

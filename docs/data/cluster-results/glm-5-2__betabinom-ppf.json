@@ -1,0 +1,280 @@
+{
+  "run": "glm-5-2__betabinom-ppf",
+  "task": "betabinom-ppf",
+  "timestamp": "2026-08-09T18:10:29+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1618.6163,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 20972,
+    "input_tokens": 81180,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 351296,
+    "total_cost_usd": 0.16319890224,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 20972,
+    "reasoning_seconds": 306.6,
+    "tool_seconds": 2.6,
+    "reasoning_fraction": 0.992,
+    "reasoning_tokens": 16838,
+    "assistant_messages": 19,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 19,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\nfrom scipy.special import betaln\n\n\ndef _cdf_arr(n, a, b):\n    \"\"\"Cumulative distribution function at k=0..n for beta-binomial(n, a, b).\n\n    Returns array cdf of length n+1 where cdf[k] = P(X <= k).\n    Uses the closed-form logpmf from the pinned source.\n    \"\"\"\n    n = int(n)\n    k = np.arange(0, n + 1, dtype=np.float64)\n    # _logpmf: combiln = -log(n + 1) - betaln(n - k + 1, k + 1)\n    #          lp = combiln + betaln(k + a, n - k + b) - betaln(a, b)\n    combiln = -np.log(n + 1.0) - betaln(n - k + 1.0, k + 1.0)\n    lp = combiln + betaln(k + a, n - k + b) - betaln(a, b)\n    pmf = np.exp(lp)\n    cdf = np.cumsum(pmf)\n    return cdf\n\n\ndef ppf(q, n, a, b):\n    q0 = np.asarray(q, dtype=np.float64)\n    n0 = np.asarray(n, dtype=np.float64)\n    a0 = np.asarray(a, dtype=np.float64)\n    b0 = np.asarray(b, dtype=np.float64)\n    shape = np.broadcast_shapes(q0.shape, n0.shape, a0.shape, b0.shape)\n    q = np.broadcast_to(q0, shape)\n    n = np.broadcast_to(n0, shape)\n    a = np.broadcast_to(a0, shape)\n    b = np.broadcast_to(b0, shape)\n\n    # _argcheck: (n >= 0) & _isintegral(n) & (a > 0) & (b > 0)\n    cond0 = (n >= 0) & (n == np.round(n)) & (a > 0) & (b > 0)\n    with np.errstate(invalid='ignore'):\n        cond1 = (q > 0) & (q < 1)\n    cond2 = (q == 0) & cond0\n    cond3 = (q == 1) & cond0\n    cond = cond0 & cond1\n\n    output = np.full(shape, np.nan, dtype=np.float64)\n    output[cond2] = -1.0\n    if np.any(cond3):\n        output[cond3] = n[cond3]\n\n    if np.any(cond):\n        q_good = q[cond]\n        n_good = n[cond]\n        a_good = a[cond]\n        b_good = b[cond]\n        if n0.ndim == 0 and a0.ndim == 0 and b0.ndim == 0:\n            ni = int(np.round(float(n0)))\n            cdf = _cdf_arr(ni, float(a0), float(b0))\n            res = np.searchsorted(cdf, q_good, side='left')\n            np.clip(res, 0, ni, out=res)\n            output[cond] = res.astype(np.float64)\n        else:\n            ni_good = np.round(n_good).astype(np.int64)\n            keys = np.stack([ni_good, a_good, b_good], axis=0)\n            uniq, inv = np.unique(keys, axis=1, return_inverse=True)\n            results = np.empty(q_good.shape, dtype=np.float64)\n            for j in range(uniq.shape[1]):\n                ni = int(uniq[0, j])\n                aj = float(uniq[1, j])\n                bj = float(uniq[2, j])\n                cdf = _cdf_arr(ni, aj, bj)\n                mask = inv == j\n                res = np.searchsorted(cdf, q_good[mask], side='left')\n                np.clip(res, 0, ni, out=res)\n                results[mask] = res.astype(np.float64)\n            output[cond] = results\n\n    if output.ndim == 0:\n        return output[()]\n    return output\n",
+  "solution_sha256": "93c61014e3256dab7ba88bb0373fbadbc8d8667d4e224c7533c47e5f8936396e",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "float64 dtype even though values are integral",
+      "ok": true
+    },
+    {
+      "name": "array q, scalar n/a/b -> shape (m,)",
+      "ok": true
+    },
+    {
+      "name": "all-scalar args -> scalar-shaped () output",
+      "ok": true
+    },
+    {
+      "name": "array n (varying support), scalar q/a/b broadcasts and matches",
+      "ok": true
+    },
+    {
+      "name": "array a/b (varying shape), scalar q/n broadcasts and matches",
+      "ok": true
+    },
+    {
+      "name": "full 2-D broadcast of q against n matches",
+      "ok": true
+    },
+    {
+      "name": "matches pinned ppf on n=20, a=2.0, b=3.0",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=5 a=2.0 b=3.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=5 a=0.3 b=0.3 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=10 a=1.0 b=1.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=20 a=0.5 b=4.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=20 a=4.0 b=0.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=50 a=2.5 b=2.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=100 a=1.2 b=6.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=0 a=1.0 b=1.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=1 a=2.0 b=2.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=500 a=3.0 b=1.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=2000 a=0.8 b=0.8 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "non-integral n -> nan",
+      "ok": true
+    },
+    {
+      "label": "a<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "b<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q>1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q=nan -> nan",
+      "ok": true
+    },
+    {
+      "label": "q=0 -> n_support - 1 == -1",
+      "ok": true
+    },
+    {
+      "label": "q=1 -> n_support (n)",
+      "ok": true
+    },
+    {
+      "label": "n=0, q=0 -> -1",
+      "ok": true
+    },
+    {
+      "label": "n=0, q=1 -> 0",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=5000",
+      "n": 5000,
+      "a": 2.0,
+      "b": 5.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1013.0697,
+      "t_original_ms_std": 0.7822,
+      "t_solution_ms_mean": 0.9314,
+      "t_solution_ms_std": 0.0207,
+      "speedup": 1087.6631,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=9000",
+      "n": 9000,
+      "a": 1.5,
+      "b": 3.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1874.8227,
+      "t_original_ms_std": 3.7595,
+      "t_solution_ms_mean": 1.4494,
+      "t_solution_ms_std": 0.0306,
+      "speedup": 1293.5,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=15000",
+      "n": 15000,
+      "a": 3.0,
+      "b": 2.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 5033.2171,
+      "t_original_ms_std": 1.9156,
+      "t_solution_ms_mean": 2.2256,
+      "t_solution_ms_std": 0.0323,
+      "speedup": 2261.5518,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=22000",
+      "n": 22000,
+      "a": 0.8,
+      "b": 1.2,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 5268.2217,
+      "t_original_ms_std": 1.059,
+      "t_solution_ms_mean": 3.1397,
+      "t_solution_ms_std": 0.0274,
+      "speedup": 1677.9149,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=26000",
+      "n": 26000,
+      "a": 5.0,
+      "b": 5.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 7599.4576,
+      "t_original_ms_std": 1.3427,
+      "t_solution_ms_mean": 3.6517,
+      "t_solution_ms_std": 0.0568,
+      "speedup": 2081.0484,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "single-query-guard (n=12000, m=1)",
+      "n": 12000,
+      "a": 2.0,
+      "b": 2.0,
+      "m": 1,
+      "scored": false,
+      "reps": 3,
+      "t_original_ms_mean": 11.2221,
+      "t_original_ms_std": 0.0136,
+      "t_solution_ms_mean": 1.8089,
+      "t_solution_ms_std": 0.0083,
+      "speedup": 6.2038,
+      "note": "wall-clock per ppf(q_array, n, a, b) call; unscored regression guard (single-point lookup)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167375",
+    "array_job_id": "2167340",
+    "array_task_id": "21",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 86,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

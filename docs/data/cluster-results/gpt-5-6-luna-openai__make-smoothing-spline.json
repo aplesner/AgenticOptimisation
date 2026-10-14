@@ -1,0 +1,230 @@
+{
+  "run": "gpt-5-6-luna-openai__make-smoothing-spline",
+  "task": "make-smoothing-spline",
+  "timestamp": "2026-08-09T11:10:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 2.7904,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 24533,
+    "input_tokens": 123,
+    "cache_creation_input_tokens": 82667,
+    "cache_read_input_tokens": 2028899,
+    "total_cost_usd": 0.45354465,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 24533,
+    "reasoning_seconds": 450.1,
+    "tool_seconds": 147.7,
+    "reasoning_fraction": 0.753,
+    "reasoning_tokens": 13578,
+    "assistant_messages": 41,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 42,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\nfrom scipy.interpolate import BSpline\nfrom scipy.linalg import cholesky_banded, solve_banded, LinAlgError\nfrom scipy.optimize import minimize_scalar\n\n\ndef make_smoothing_spline(x, y, w=None, lam=None, *, axis=0):\n    x = np.ascontiguousarray(x, dtype=float)\n    y = np.ascontiguousarray(y, dtype=float)\n\n    if any(x[1:] - x[:-1] <= 0):\n        raise ValueError('``x`` should be an ascending array')\n    if x.ndim != 1 or x.shape[0] != y.shape[axis]:\n        raise ValueError(f'``x`` should be 1D and {x.shape = } == {y.shape = }')\n\n    if w is None:\n        w = np.ones(len(x))\n    else:\n        w = np.ascontiguousarray(w)\n        if any(w <= 0):\n            raise ValueError('Invalid vector of weights')\n\n    t = np.r_[[x[0]] * 3, x, [x[-1]] * 3]\n    n = x.shape[0]\n    if n <= 4:\n        raise ValueError('``x`` and ``y`` length must be at least 5')\n\n    axis = np.core.numeric.normalize_axis_index(axis, y.ndim)\n    y = np.moveaxis(y, axis, 0)\n    y_shape1 = y.shape[1:]\n    if y_shape1 != ():\n        y = y.reshape((n, -1))\n\n    X_bspl = BSpline.design_matrix(x, t, 3)\n    X = np.zeros((5, n))\n    for i in range(1, 4):\n        X[i, 2:-2] = X_bspl[i:i - 4, 3:-3][np.diag_indices(n - 4)]\n\n    X[1, 1] = X_bspl[0, 0]\n    X[2, :2] = ((x[2] + x[1] - 2 * x[0]) * X_bspl[0, 0],\n                X_bspl[1, 1] + X_bspl[1, 2])\n    X[3, :2] = ((x[2] - x[0]) * X_bspl[1, 1], X_bspl[2, 2])\n\n    X[1, -2:] = (X_bspl[-3, -3], (x[-1] - x[-3]) * X_bspl[-2, -2])\n    X[2, -2:] = (X_bspl[-2, -3] + X_bspl[-2, -2],\n                 (2 * x[-1] - x[-2] - x[-3]) * X_bspl[-1, -1])\n    X[3, -2] = X_bspl[-1, -1]\n\n    def coeff_of_divided_diff(xx):\n        m = xx.shape[0]\n        out = np.zeros(m)\n        for i in range(m):\n            pp = 1.\n            for k in range(m):\n                if k != i:\n                    pp *= xx[i] - xx[k]\n            out[i] = 1. / pp\n        return out\n\n    wE = np.zeros((5, n))\n    wE[2:, 0] = coeff_of_divided_diff(x[:3]) / w[:3]\n    wE[1:, 1] = coeff_of_divided_diff(x[:4]) / w[:4]\n    for j in range(2, n - 2):\n        wE[:, j] = (x[j + 2] - x[j - 2]) * coeff_of_divided_diff(x[j - 2:j + 3]) / w[j - 2:j + 3]\n    wE[:-1, -2] = -coeff_of_divided_diff(x[-4:]) / w[-4:]\n    wE[:-2, -1] = coeff_of_divided_diff(x[-3:]) / w[-3:]\n    wE *= 6\n\n    def product_banded(X1, weights, Y1):\n        WY = np.copy(Y1)\n        WY[2] *= weights\n        for i in range(2):\n            WY[i, 2 - i:] *= weights[:-2 + i]\n            WY[3 + i, :-1 - i] *= weights[1 + i:]\n        nn = X1.shape[1]\n        result = np.zeros((4, nn))\n        for j in range(4):\n            # Column i of the product uses column i+j of WY.  Keep the\n            # reduction explicitly ordered as in the scalar reference.\n            terms = X1[j:, :nn - j] * WY[:5 - j, j:]\n            value = terms[0].copy()\n            for row in range(1, 5 - j):\n                value += terms[row]\n            result[-j - 1, j:] = value\n        return result\n\n    def inverse_bands(A):\n        U = cholesky_banded(A)\n        for i in range(2, 5):\n            U[-i, i - 1:] /= U[-1, :-i + 1]\n        D = 1. / U[-1] ** 2\n        U[-1] /= U[-1]\n        nn = U.shape[1]\n        B = np.empty((4, nn))\n        u1, u2, u3 = U[-2], U[-3], U[-4]\n        b1, b2, b3 = B[-2], B[-3], B[-4]\n        b0 = B[-1]\n\n        # This is the Hutchinson--de Hoog backward recurrence.  The\n        # recurrence itself is sequential, but spelling out its at-most\n        # three terms avoids a Python call and several tiny loops for every\n        # matrix element.\n        for i in range(nn - 1, -1, -1):\n            if i + 3 < nn:\n                val = 0.\n                val -= u1[i + 1] * b2[i + 3]\n                val -= u2[i + 2] * b1[i + 3]\n                val -= u3[i + 3] * b0[i + 3]\n                b3[i + 3] = val\n\n                val = 0.\n                val -= u1[i + 1] * b1[i + 2]\n                val -= u2[i + 2] * b0[i + 2]\n                val -= u3[i + 3] * b1[i + 3]\n                b2[i + 2] = val\n\n                val = 0.\n                val -= u1[i + 1] * b0[i + 1]\n                val -= u2[i + 2] * b1[i + 2]\n                val -= u3[i + 3] * b2[i + 3]\n                b1[i + 1] = val\n\n                val = 0.\n                val -= u1[i + 1] * b1[i + 1]\n                val -= u2[i + 2] * b2[i + 2]\n                val -= u3[i + 3] * b3[i + 3]\n                val += D[i]\n                b0[i] = val\n            elif i + 2 < nn:\n                val = 0.\n                val -= u1[i + 1] * b1[i + 2]\n                val -= u2[i + 2] * b0[i + 2]\n                b2[i + 2] = val\n\n                val = 0.\n                val -= u1[i + 1] * b0[i + 1]\n                val -= u2[i + 2] * b1[i + 2]\n                b1[i + 1] = val\n\n                val = 0.\n                val -= u1[i + 1] * b1[i + 1]\n                val -= u2[i + 2] * b2[i + 2]\n                val += D[i]\n                b0[i] = val\n            elif i + 1 < nn:\n                val = 0.\n                val -= u1[i + 1] * b0[i + 1]\n                b1[i + 1] = val\n\n                val = 0.\n                val -= u1[i + 1] * b1[i + 1]\n                val += D[i]\n                b0[i] = val\n            else:\n                b0[i] = D[i]\n        B[0] = 0.\n        return B\n\n    def gcv(lam0, X0, XtWX, wE0, XtE, yy):\n        nn = X0.shape[1]\n        c = solve_banded((2, 2), X0 + lam0 * wE0, yy)\n        tmp = wE0 * c\n        # The five entries contributing to each row are fixed diagonals of\n        # the banded product.  Add them in the same increasing-j order as\n        # the reference recurrence.\n        res = np.zeros(nn)\n        res[:-2] += tmp[0, 2:]\n        res[:-1] += tmp[1, 1:]\n        res += tmp[2]\n        res[1:] += tmp[3, :-1]\n        res[2:] += tmp[4, :-2]\n        numer = np.linalg.norm(lam0 * res) ** 2 / nn\n        lhs = XtWX + lam0 * XtE\n        try:\n            b_banded = inverse_bands(lhs)\n            tr = b_banded * XtWX\n            tr[:-1] *= 2\n            denom = (1 - sum(sum(tr)) / nn) ** 2\n        except LinAlgError:\n            raise ValueError('Seems like the problem is ill-posed')\n        return numer / denom\n\n    XtWX = product_banded(X, w, X)\n    XtE = product_banded(X, w, wE)\n    if lam is None:\n        if y.ndim == 1:\n            est = minimize_scalar(gcv, bounds=(0, n), method='Bounded', args=(X, XtWX, wE, XtE, y))\n            if est.success:\n                lam = est.x\n            else:\n                raise ValueError(f'Unable to find minimum of the GCV function: {est.message}')\n        elif y.ndim == 2:\n            lam = np.empty(y.shape[1])\n            for i in range(y.shape[1]):\n                est = minimize_scalar(gcv, bounds=(0, n), method='Bounded', args=(X, XtWX, wE, XtE, y[:, i]))\n                if est.success:\n                    lam[i] = est.x\n                else:\n                    raise ValueError(f'Unable to find minimum of the GCV function: {est.message}')\n        else:\n            raise RuntimeError('Internal error. Please report it to SciPy developers.')\n    elif lam < 0.:\n        raise ValueError('Regularization parameter should be non-negative')\n\n    if np.ndim(lam) == 0:\n        c = solve_banded((2, 2), X + lam * wE, y)\n    elif np.ndim(lam) == 1:\n        c = np.empty((n, lam.shape[0]))\n        for i in range(lam.shape[0]):\n            c[:, i] = solve_banded((2, 2), X + lam[i] * wE, y[:, i])\n    else:\n        raise RuntimeError('Internal error, please report it to SciPy developers.')\n    c = c.reshape((c.shape[0], *y_shape1))\n\n    c0, c1 = c[0:1, ...], c[1:2, ...]\n    cm0, cm1 = c[-1:-2:-1, ...], c[-2:-3:-1, ...]\n    c_ = np.r_[c0 * (t[5] + t[4] - 2 * t[3]) + c1,\n               c0 * (t[5] - t[3]) + c1,\n               c[1:-1, ...],\n               cm0 * (t[-4] - t[-6]) + cm1,\n               cm0 * (2 * t[-4] - t[-5] - t[-6]) + cm1]\n    return BSpline.construct_fast(t, c_, 3, axis=axis)\n",
+  "solution_sha256": "7f35be8c4d20477013d98d414d8fbddbaa0b32aaacb1cdf0c00079d1339bc4e1",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches a docstring-style default-lam fit",
+      "ok": true
+    },
+    {
+      "name": "`axis` is keyword-only (positional 5th arg raises TypeError)",
+      "ok": true
+    },
+    {
+      "name": "non-ascending x raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "n<=4 raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "non-positive weights raise ValueError",
+      "ok": true
+    },
+    {
+      "name": "negative lam raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "mismatched x/y shapes raise ValueError",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "default lam=None, n=5",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=6",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=8",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=15",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=30",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=80",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=150",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=400",
+      "ok": true
+    },
+    {
+      "label": "default lam=None, n=1000",
+      "ok": true
+    },
+    {
+      "label": "explicit lam=0.7, n=200",
+      "ok": true
+    },
+    {
+      "label": "explicit lam=0.0, n=40",
+      "ok": true
+    },
+    {
+      "label": "weighted, default lam=None, n=60",
+      "ok": true
+    },
+    {
+      "label": "multi-column y (n, 2), axis=0, default lam",
+      "ok": true
+    },
+    {
+      "label": "axis=1, y shape (2, n), default lam",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=5 minimum size (guard)",
+      "n": 5,
+      "scored": false,
+      "reps": 87,
+      "reps_orig": 79,
+      "t_original_ms_mean": 6.3293,
+      "t_original_ms_std": 0.0052,
+      "t_solution_ms_mean": 5.6925,
+      "t_solution_ms_std": 0.0179,
+      "speedup": 1.1119
+    },
+    {
+      "label": "n=100",
+      "n": 100,
+      "scored": true,
+      "reps": 24,
+      "reps_orig": 11,
+      "t_original_ms_mean": 50.1782,
+      "t_original_ms_std": 0.1211,
+      "t_solution_ms_mean": 21.2354,
+      "t_solution_ms_std": 0.2182,
+      "speedup": 2.3629
+    },
+    {
+      "label": "n=500",
+      "n": 500,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 2,
+      "t_original_ms_mean": 322.7684,
+      "t_original_ms_std": 0.221,
+      "t_solution_ms_mean": 112.8545,
+      "t_solution_ms_std": 0.0451,
+      "speedup": 2.86
+    },
+    {
+      "label": "n=2000",
+      "n": 2000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1244.776,
+      "t_original_ms_std": 2.0797,
+      "t_solution_ms_mean": 417.0866,
+      "t_solution_ms_std": 0.2812,
+      "speedup": 2.9845
+    },
+    {
+      "label": "n=5000",
+      "n": 5000,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4011.1593,
+      "t_original_ms_std": 1.2677,
+      "t_solution_ms_mean": 1334.4221,
+      "t_solution_ms_std": 4.0317,
+      "speedup": 3.0059
+    },
+    {
+      "label": "n=2000 explicit lam=0.5 (guard)",
+      "n": 2000,
+      "scored": false,
+      "reps": 15,
+      "reps_orig": 15,
+      "t_original_ms_mean": 33.3352,
+      "t_original_ms_std": 0.0438,
+      "t_solution_ms_mean": 33.7171,
+      "t_solution_ms_std": 0.0008,
+      "speedup": 0.9887
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167064",
+    "array_job_id": "2167017",
+    "array_task_id": "19",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 55,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

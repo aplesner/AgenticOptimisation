@@ -1,0 +1,244 @@
+{
+  "run": "gpt-5-6-luna-openai__sparse-expm",
+  "task": "sparse-expm",
+  "timestamp": "2026-08-09T11:20:29+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.0588,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 25693,
+    "input_tokens": 201,
+    "cache_creation_input_tokens": 67325,
+    "cache_read_input_tokens": 2973160,
+    "total_cost_usd": 0.5358312500000001,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 25693,
+    "reasoning_seconds": 395.8,
+    "tool_seconds": 57.9,
+    "reasoning_fraction": 0.872,
+    "reasoning_tokens": 11566,
+    "assistant_messages": 67,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 66,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\nimport scipy.sparse as sp\nfrom scipy.sparse.linalg import spsolve, onenormest, LinearOperator\n\n\ndef expm(A):\n    \"\"\"Compute the sparse matrix exponential using scaling and squaring.\"\"\"\n    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n        raise ValueError('expected a square matrix')\n\n    n = A.shape[0]\n    if A.shape == (0, 0):\n        return A.__class__(np.zeros((0, 0), dtype=A.dtype))\n    if A.shape == (1, 1):\n        return A.__class__([[np.exp(A[0, 0])]])\n\n    if not np.issubdtype(A.dtype, np.inexact):\n        A = A.astype(float)\n\n    # This is equivalent to the pinned triangularity test, including for\n    # matrices which contain explicitly stored zero entries.\n    lower = sp.tril(A, -1)\n    structure = 'upper_triangular' if not np.any(np.asarray(lower.data) != 0) else None\n\n    exact_norms = n < 200\n    cache = {}\n    ident = sp.eye(n, dtype=A.dtype, format=A.format)\n\n    def product(x, y, alpha=None):\n        z = x.dot(y)\n        return z if alpha is None else alpha * z\n\n    def get_power(p):\n        if p not in cache:\n            if p == 2:\n                cache[p] = product(A, A)\n            elif p == 4:\n                cache[p] = product(get_power(2), get_power(2))\n            elif p == 6:\n                cache[p] = product(get_power(4), get_power(2))\n            elif p == 8:\n                cache[p] = product(get_power(6), get_power(2))\n            elif p == 10:\n                cache[p] = product(get_power(4), get_power(6))\n            else:\n                raise ValueError('unsupported power')\n        return cache[p]\n\n    def one_norm(M):\n        return max(np.asarray(abs(M).sum(axis=0)).ravel())\n\n    def exact_power_norm(p):\n        key = ('tight', p)\n        if key not in cache:\n            cache[key] = one_norm(get_power(p)) ** (1.0 / p)\n        return cache[key]\n\n    def apply_power(M, p, x):\n        for _ in range(p):\n            x = M.dot(x)\n        return x\n\n    def estimate_power_norm(M, p):\n        def mv(x):\n            return apply_power(M, p, x)\n        def rmv(x):\n            y = np.asarray(x).ravel()\n            MT = M.T\n            for _ in range(p):\n                y = MT.dot(y)\n            return y\n        def mm(X):\n            return apply_power(M, p, X)\n        op = LinearOperator((n, n), matvec=mv, rmatvec=rmv,\n                           matmat=mm, dtype=A.dtype)\n        return onenormest(op)\n\n    def loose_power_norm(p, base, exponent):\n        if exact_norms:\n            return exact_power_norm(p)\n        key = ('loose', p)\n        if key not in cache:\n            cache[key] = base ** exponent\n        return cache[key]\n\n    # The one-norm quantities below deliberately follow the lazy evaluation\n    # order of the reference implementation.\n    d4_loose = (exact_power_norm(4) if exact_norms else\n                loose_power_norm(4, estimate_power_norm(get_power(2), 2), .25))\n    d6_loose = (exact_power_norm(6) if exact_norms else\n                loose_power_norm(6, estimate_power_norm(get_power(2), 3), 1.0 / 6.0))\n\n    def ell(M, m):\n        constants = {\n            3: 100800.0,\n            5: 10059033600.0,\n            7: 4487938430976000.0,\n            9: 5914384781877411840000.0,\n            13: 113250775606021113483283660800000000.0,\n        }\n        # The pinned routine computes this power using ordinary sparse\n        # products rather than the powers cached for the Pade calculation.\n        v = np.ones((n, 1), dtype=float)\n        Mabs = abs(M)\n        MT = Mabs.T\n        for _ in range(2 * m + 1):\n            v = MT.dot(v)\n        power_norm = np.max(v)\n        if not power_norm:\n            return 0\n        alpha = power_norm / (one_norm(M) * constants[m])\n        return max(int(np.ceil(np.log2(alpha / (2.0 ** -53)) / (2 * m))), 0)\n\n    def solve_pq(U, V):\n        P = U + V\n        Q = -U + V\n        if structure is None:\n            # This branch is not used for the sparse inputs in scope, but is\n            # retained to keep the numerical definition complete.\n            return spsolve(Q, P)\n        return spsolve(Q, P)\n\n    def pade(m):\n        if m == 3:\n            b = (120., 60., 12., 1.)\n            U = product(A, b[3] * get_power(2) + b[1] * ident)\n            V = b[2] * get_power(2) + b[0] * ident\n        elif m == 5:\n            b = (30240., 15120., 3360., 420., 30., 1.)\n            U = product(A, b[5] * get_power(4) + b[3] * get_power(2) + b[1] * ident)\n            V = b[4] * get_power(4) + b[2] * get_power(2) + b[0] * ident\n        elif m == 7:\n            b = (17297280., 8648640., 1995840., 277200., 25200., 1512., 56., 1.)\n            U = product(A, b[7] * get_power(6) + b[5] * get_power(4) +\n                        b[3] * get_power(2) + b[1] * ident)\n            V = b[6] * get_power(6) + b[4] * get_power(4) + b[2] * get_power(2) + b[0] * ident\n        elif m == 9:\n            b = (17643225600., 8821612800., 2075673600., 302702400., 30270240.,\n                 2162160., 110880., 3960., 90., 1.)\n            U = product(A, b[9] * get_power(8) + b[7] * get_power(6) +\n                        b[5] * get_power(4) + b[3] * get_power(2) + b[1] * ident)\n            V = (b[8] * get_power(8) + b[6] * get_power(6) + b[4] * get_power(4) +\n                 b[2] * get_power(2) + b[0] * ident)\n        else:\n            raise ValueError('unsupported Pade order')\n        return U, V\n\n    eta1 = max(d4_loose, d6_loose)\n    if eta1 < 1.495585217958292e-002 and ell(A, 3) == 0:\n        U, V = pade(3)\n        return solve_pq(U, V)\n\n    d4_tight = exact_power_norm(4)\n    eta2 = max(d4_tight, d6_loose)\n    if eta2 < 2.539398330063230e-001 and ell(A, 5) == 0:\n        U, V = pade(5)\n        return solve_pq(U, V)\n\n    d6_tight = exact_power_norm(6)\n    d8_loose = (exact_power_norm(8) if exact_norms else\n                loose_power_norm(8, estimate_power_norm(get_power(4), 2), .125))\n    eta3 = max(d6_tight, d8_loose)\n    if eta3 < 9.504178996162932e-001 and ell(A, 7) == 0:\n        U, V = pade(7)\n        return solve_pq(U, V)\n    if eta3 < 2.097847961257068e+000 and ell(A, 9) == 0:\n        U, V = pade(9)\n        return solve_pq(U, V)\n\n    d10_loose = (exact_power_norm(10) if exact_norms else\n                 loose_power_norm(10, estimate_power_norm(get_power(4), 2), .1))\n    eta4 = max(d8_loose, d10_loose)\n    eta5 = min(eta3, eta4)\n    if eta5 == 0:\n        s = 0\n    else:\n        s = max(int(np.ceil(np.log2(eta5 / 4.25))), 0)\n    s += ell(A * (2.0 ** -s), 13)\n\n    b = (64764752532480000., 32382376266240000., 7771770303897600.,\n         1187353796428800., 129060195264000., 10559470521600.,\n         670442572800., 33522128640., 1323241920., 40840800., 960960.,\n         16380., 182., 1.)\n    B = A * (2.0 ** -s)\n    B2 = get_power(2) * (2.0 ** (-2 * s))\n    B4 = get_power(4) * (2.0 ** (-4 * s))\n    B6 = get_power(6) * (2.0 ** (-6 * s))\n    U2 = product(B6, b[13] * B6 + b[11] * B4 + b[9] * B2)\n    U = product(B, U2 + b[7] * B6 + b[5] * B4 + b[3] * B2 + b[1] * ident)\n    V2 = product(B6, b[12] * B6 + b[10] * B4 + b[8] * B2)\n    V = V2 + b[6] * B6 + b[4] * B4 + b[2] * B2 + b[0] * ident\n    X = solve_pq(U, V)\n\n    if structure != 'upper_triangular':\n        for _ in range(s):\n            X = X.dot(X)\n        return X\n\n    # Batch the two diagonal corrections.  setdiag performs the same sparse\n    # value replacement as the reference scalar assignments, without doing a\n    # Python sparse indexing operation for every entry.\n    diag = np.asarray(A.diagonal()).ravel()\n    def set_diag_values(X, values, offset=0):\n        X.setdiag(values, offset)\n        if offset == 1:\n            zero = np.asarray(values) == 0\n            if np.any(zero):\n                # setdiag intentionally drops a zero at a previously absent\n                # position, whereas scalar sparse assignment in the pinned\n                # routine stores it.  Insert the exceptional entries in one\n                # compressed-format rebuild instead of repeated sparse index\n                # operations.\n                ptr = X.indptr\n                indices = X.indices\n                data = X.data\n                missing = []\n                if X.format == 'csr':\n                    for k in np.flatnonzero(zero):\n                        lo, hi = ptr[k], ptr[k + 1]\n                        if not np.any(indices[lo:hi] == k + 1):\n                            missing.append(k)\n                    if missing:\n                        mset = set(missing)\n                        new_ptr = np.empty(n + 1, dtype=ptr.dtype)\n                        new_ptr[0] = 0\n                        index_parts = []\n                        data_parts = []\n                        for k in range(n):\n                            lo, hi = ptr[k], ptr[k + 1]\n                            cols = indices[lo:hi]\n                            vals = data[lo:hi]\n                            if k in mset:\n                                pos = np.searchsorted(cols, k + 1)\n                                cols = np.concatenate((cols[:pos],\n                                                       np.asarray([k + 1], dtype=indices.dtype),\n                                                       cols[pos:]))\n                                vals = np.concatenate((vals[:pos],\n                                                       np.asarray([0], dtype=data.dtype),\n                                                       vals[pos:]))\n                            index_parts.append(cols)\n                            data_parts.append(vals)\n                            new_ptr[k + 1] = new_ptr[k] + len(cols)\n                        X = X.__class__((np.concatenate(data_parts),\n                                         np.concatenate(index_parts), new_ptr),\n                                        shape=X.shape)\n                else:\n                    for k in np.flatnonzero(zero):\n                        col = k + 1\n                        lo, hi = ptr[col], ptr[col + 1]\n                        if not np.any(indices[lo:hi] == k):\n                            missing.append(k)\n                    if missing:\n                        mset = set(missing)\n                        new_ptr = np.empty(n + 1, dtype=ptr.dtype)\n                        new_ptr[0] = 0\n                        index_parts = []\n                        data_parts = []\n                        for col in range(n):\n                            lo, hi = ptr[col], ptr[col + 1]\n                            rows = indices[lo:hi]\n                            vals = data[lo:hi]\n                            k = col - 1\n                            if k in mset:\n                                pos = np.searchsorted(rows, k)\n                                rows = np.concatenate((rows[:pos],\n                                                       np.asarray([k], dtype=indices.dtype),\n                                                       rows[pos:]))\n                                vals = np.concatenate((vals[:pos],\n                                                       np.asarray([0], dtype=data.dtype),\n                                                       vals[pos:]))\n                            index_parts.append(rows)\n                            data_parts.append(vals)\n                            new_ptr[col + 1] = new_ptr[col] + len(rows)\n                        X = X.__class__((np.concatenate(data_parts),\n                                         np.concatenate(index_parts), new_ptr),\n                                        shape=X.shape)\n        return X\n\n    scale = 2.0 ** -s\n    set_diag_values(X, np.exp(scale * diag))\n    for i in range(s - 1, -1, -1):\n        X = X.dot(X)\n        scale = 2.0 ** -i\n        set_diag_values(X, np.exp(scale * diag))\n        lam1 = scale * diag[:-1]\n        lam2 = scale * diag[1:]\n        t12 = scale * np.asarray(A.diagonal(1)).ravel()\n        bsmall = .5 * (lam1 - lam2)\n        aa = .5 * (lam1 + lam2)\n        vals = np.empty(n - 1, dtype=np.result_type(A.dtype, float))\n        small = np.abs(bsmall) < .0135\n        x2 = bsmall[small] * bsmall[small]\n        vals[small] = t12[small] * np.exp(aa[small]) * (\n            1 + (x2 / 6.) * (1 + (x2 / 20.) * (1 + (x2 / 42.))))\n        with np.errstate(over='ignore', invalid='ignore', divide='ignore'):\n            vals[~small] = t12[~small] * (\n                np.exp(aa[~small] + bsmall[~small]) -\n                np.exp(aa[~small] - bsmall[~small])) / (2 * bsmall[~small])\n        set_diag_values(X, vals, 1)\n    return X\n",
+  "solution_sha256": "6373257276725c27b48ef96d3c115be0b4b3bbebe38a093a6340cb5700a21433",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: expm(diag(1,2,3))",
+      "ok": true
+    },
+    {
+      "name": "handles (0,0) and (1,1) shapes like the pinned code",
+      "ok": true
+    },
+    {
+      "name": "output sparse class matches input sparse class",
+      "ok": true
+    },
+    {
+      "name": "non-square input raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=0-csc_array",
+      "ok": true
+    },
+    {
+      "label": "n=1-csc_array",
+      "ok": true
+    },
+    {
+      "label": "tiny-triangular-order3",
+      "ok": true
+    },
+    {
+      "label": "small-triangular-order5-9",
+      "ok": true
+    },
+    {
+      "label": "medium-triangular-order13-s0",
+      "ok": true
+    },
+    {
+      "label": "medium-triangular-order13-s1plus",
+      "ok": true
+    },
+    {
+      "label": "general-nontriangular-small",
+      "ok": true
+    },
+    {
+      "label": "general-nontriangular-order13",
+      "ok": true
+    },
+    {
+      "label": "lower-triangular",
+      "ok": true
+    },
+    {
+      "label": "diagonal-only",
+      "ok": true
+    },
+    {
+      "label": "zero-matrix",
+      "ok": true
+    },
+    {
+      "label": "complex-triangular",
+      "ok": true
+    },
+    {
+      "label": "integer-dtype",
+      "ok": true
+    },
+    {
+      "label": "csr-format-triangular",
+      "ok": true
+    },
+    {
+      "label": "csc-matrix-format",
+      "ok": true
+    },
+    {
+      "label": "csr-matrix-format",
+      "ok": true
+    },
+    {
+      "label": "single-off-diag-nonzero",
+      "ok": true
+    },
+    {
+      "label": "larger-triangular-order13",
+      "ok": true
+    },
+    {
+      "label": "invalid:non-square",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 950,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=950 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 932.5126,
+      "t_original_ms_std": 1.9903,
+      "t_solution_ms_mean": 870.9994,
+      "t_solution_ms_std": 8.9352,
+      "speedup": 1.0706
+    },
+    {
+      "n": 1050,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1050 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1144.6426,
+      "t_original_ms_std": 3.8655,
+      "t_solution_ms_mean": 1065.1225,
+      "t_solution_ms_std": 4.4141,
+      "speedup": 1.0747
+    },
+    {
+      "n": 1150,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1150 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1511.9467,
+      "t_original_ms_std": 6.7617,
+      "t_solution_ms_mean": 1428.9193,
+      "t_solution_ms_std": 5.466,
+      "speedup": 1.0581
+    },
+    {
+      "n": 1250,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1250 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1791.7371,
+      "t_original_ms_std": 3.3668,
+      "t_solution_ms_mean": 1705.0234,
+      "t_solution_ms_std": 6.4034,
+      "speedup": 1.0509
+    },
+    {
+      "n": 1300,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1300 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2058.3817,
+      "t_original_ms_std": 7.9758,
+      "t_solution_ms_mean": 1978.76,
+      "t_solution_ms_std": 13.6631,
+      "speedup": 1.0402
+    },
+    {
+      "n": 3,
+      "density": 0.3,
+      "scored": false,
+      "label": "n=3 upper-triangular (unscored, regression guard)",
+      "reps": 144,
+      "reps_orig": 133,
+      "t_original_ms_mean": 3.7111,
+      "t_original_ms_std": 0.0008,
+      "t_solution_ms_mean": 3.5021,
+      "t_solution_ms_std": 0.0003,
+      "speedup": 1.0597
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167073",
+    "array_job_id": "2167017",
+    "array_task_id": "28",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 79,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

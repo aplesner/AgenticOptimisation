@@ -83,6 +83,21 @@ To change a limit, edit the config's `export` lines (or override inline, e.g.
 | `nemotron-cline.sh` | cline | nvidia/nemotron-3-ultra-550b-a55b | openrouter | supported |
 | `gemma-pi.sh` | pi | google/gemma-4-31b-it | openrouter | supported |
 | `gemma-cline.sh` | cline | google/gemma-4-31b-it | openrouter | supported |
+| `laguna-s-2-1-pi.sh` | pi | poolside/laguna-s-2.1 | openrouter | supported; multinomial-cov pilot |
+| `kimi-k3-pi.sh` | pi | moonshotai/kimi-k3 | openrouter | supported; **43.16x on rvs — best like-for-like** |
+| `deepseek-v4-flash-0731-pi.sh` | pi | deepseek/deepseek-v4-flash-0731 | openrouter | supported, but no valid rvs score in 2 attempts (see NOTES.md) |
+| `gpt-5-6-luna-openai.sh` | pi | gpt-5.6-luna | **openai** | supported; native-OpenAI route, designated driver for new tasks |
+
+Two notes on the newest configs:
+
+- `deepseek-v4-flash-0731-pi.sh` uses a model id that is **not in pi's catalog**,
+  so pi prints `Warning: Model "..." not found for provider "openrouter". Using
+  custom model id.` This is benign — the id is passed through to OpenRouter and
+  routes correctly.
+- `gpt-5-6-luna-openai.sh` is the only config using `PROVIDER=openai`. `pi`
+  consumes it as `pi --provider openai` and reads `OPENAI_API_KEY`. Its sibling
+  `gpt-5-6-luna-pi.sh` is the same model via OpenRouter, kept so the two routes
+  can be A/B'd.
 
 `pi` and `cline` run with `SANDBOX=host`: both CLIs are installed on the host
 (via Homebrew) rather than baked into the benchmark image, so their configs

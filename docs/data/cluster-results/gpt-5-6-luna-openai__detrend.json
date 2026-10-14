@@ -1,0 +1,284 @@
+{
+  "run": "gpt-5-6-luna-openai__detrend",
+  "task": "detrend",
+  "timestamp": "2026-08-09T10:37:58+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 2.5773,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 17791,
+    "input_tokens": 114,
+    "cache_creation_input_tokens": 92987,
+    "cache_read_input_tokens": 2582505,
+    "total_cost_usd": 0.48134425000000003,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 17791,
+    "reasoning_seconds": 485.1,
+    "tool_seconds": 16.1,
+    "reasoning_fraction": 0.968,
+    "reasoning_tokens": 9258,
+    "assistant_messages": 38,
+    "stop_reason": "completed",
+    "tool_calls": 40,
+    "wall_seconds": 502.5,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\n\n\ndef detrend(data, axis=-1, type='linear', bp=0, overwrite_data=False):\n    \"\"\"Remove a constant or linear least-squares trend from an array.\"\"\"\n    if type not in ['linear', 'l', 'constant', 'c']:\n        raise ValueError(\"Trend type must be 'linear' or 'constant'.\")\n\n    data = np.asarray(data)\n\n    # Keep this path deliberately equivalent to the inexpensive implementation\n    # in scipy.signal.detrend.  In particular, bp is intentionally ignored.\n    if type in ['constant', 'c']:\n        return data - np.mean(data, axis, keepdims=True)\n\n    dshape = data.shape\n    N = dshape[axis]\n    bp = np.asarray(bp)\n    bp = np.sort(np.unique(np.concatenate(np.atleast_1d(0, bp, N))))\n    if np.any(bp > N):\n        raise ValueError(\"Breakpoints must be less than length \"\n                         \"of data along given axis.\")\n\n    dtype = data.dtype.char\n    if dtype not in 'dfDF':\n        dtype = 'd'\n\n    # Put the fitted axis first and collapse all remaining axes into RHS\n    # columns, as in the reference implementation.\n    rnk = len(dshape)\n    if axis < 0:\n        axis += rnk\n    newdata = np.moveaxis(data, axis, 0)\n    newdata_shape = newdata.shape\n    newdata = newdata.reshape(N, -1)\n    # The LAPACK least-squares call in the reference rejects a right-hand\n    # side with zero columns, even though the array itself is otherwise\n    # representable.\n    if newdata.shape[1] == 0:\n        raise ValueError(\"Internal LAPACK errors: slice 0 emits lapack info=-4.\")\n    if not overwrite_data:\n        newdata = newdata.copy()\n    if newdata.dtype.char not in 'dfDF':\n        newdata = newdata.astype(dtype)\n\n    # scipy.linalg.lstsq (used by the reference) rejects non-finite RHS\n    # values before solving.\n    if not np.all(np.isfinite(newdata)):\n        raise ValueError(\"array must not contain infs or NaNs\")\n\n    for m in range(len(bp) - 1):\n        start = bp[m]\n        stop = bp[m + 1]\n        npts = stop - start\n        sl = slice(start, stop)\n        y = newdata[sl]\n        # Negative breakpoints are not explicitly rejected by the pinned\n        # implementation, but eventually produce this least-squares shape\n        # error when the Python slice does not have npts rows.\n        if y.shape[0] != npts:\n            raise ValueError(\"Shape mismatch: a and b should have the same \"\n                             \"number of rows\")\n\n        if npts == 0:\n            continue\n        if npts == 1:\n            # A one-point linear fit reproduces the point exactly.  Preserve\n            # NaN/Inf propagation of the subtraction route used below.\n            y[...] = y - y\n            continue\n\n        # The two-column design matrix has x_i=i/npts and a constant column.\n        # Centering x gives the closed-form least-squares projection while\n        # avoiding scipy.linalg.lstsq's general-purpose driver overhead.\n        x = np.arange(1, npts + 1, dtype=dtype)\n        x /= npts\n        xbar = np.mean(x)\n        xc = x - xbar\n        denom = np.sum(xc * xc)\n        ybar = np.mean(y, axis=0)\n        slope = np.dot(xc, y) / denom\n        y[...] -= ybar + slope * xc[:, None]\n\n    newdata = newdata.reshape(newdata_shape)\n    return np.moveaxis(newdata, 0, axis)\n",
+  "solution_sha256": "a144572dc8e246ffd736d1a3c983e7266e2c8cd06034efcb7ede7084316d0f8c",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.detrend"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a default (bp=0, type='linear') call",
+      "ok": true
+    },
+    {
+      "name": "matches on an explicit multi-breakpoint call",
+      "ok": true
+    },
+    {
+      "name": "matches on a type='constant' call",
+      "ok": true
+    },
+    {
+      "name": "matches on an axis=0 call",
+      "ok": true
+    },
+    {
+      "name": "invalid `type` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "bp beyond data length raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "N=0 empty, linear default bp -> raises",
+      "ok": true
+    },
+    {
+      "label": "N=0 empty, constant",
+      "ok": true
+    },
+    {
+      "label": "N=1 single point, linear default",
+      "ok": true
+    },
+    {
+      "label": "N=1 single point, constant",
+      "ok": true
+    },
+    {
+      "label": "N=2 two points, linear default",
+      "ok": true
+    },
+    {
+      "label": "basic 1-D linear, default bp=0",
+      "ok": true
+    },
+    {
+      "label": "basic 1-D constant",
+      "ok": true
+    },
+    {
+      "label": "explicit type='l' alias",
+      "ok": true
+    },
+    {
+      "label": "explicit type='c' alias",
+      "ok": true
+    },
+    {
+      "label": "invalid type raises",
+      "ok": true
+    },
+    {
+      "label": "explicit bp list [7,13] on N=20",
+      "ok": true
+    },
+    {
+      "label": "unsorted duplicate bp on N=20",
+      "ok": true
+    },
+    {
+      "label": "scalar (non-list) bp=5 on N=10",
+      "ok": true
+    },
+    {
+      "label": "bp beyond N raises",
+      "ok": true
+    },
+    {
+      "label": "many breakpoints on N=500 (nseg=20)",
+      "ok": true
+    },
+    {
+      "label": "breakpoints with a length-1 segment",
+      "ok": true
+    },
+    {
+      "label": "2-D axis=-1 default bp",
+      "ok": true
+    },
+    {
+      "label": "2-D axis=0 with bp",
+      "ok": true
+    },
+    {
+      "label": "2-D axis=-1 constant",
+      "ok": true
+    },
+    {
+      "label": "3-D axis=1 (middle) with bp",
+      "ok": true
+    },
+    {
+      "label": "3-D negative axis=-2 with bp",
+      "ok": true
+    },
+    {
+      "label": "dtype float32",
+      "ok": true
+    },
+    {
+      "label": "dtype complex128 with bp",
+      "ok": true
+    },
+    {
+      "label": "dtype complex64",
+      "ok": true
+    },
+    {
+      "label": "integer input promotes to float64",
+      "ok": true
+    },
+    {
+      "label": "overwrite_data=True matches values",
+      "ok": true
+    },
+    {
+      "label": "overwrite_data=False matches values",
+      "ok": true
+    },
+    {
+      "label": "wide multi-column, bp=0",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "bp0-1ch (N=200000)",
+      "kind": "bp0",
+      "scored": true,
+      "reps_orig": 44,
+      "reps": 127,
+      "t_original_ms_mean": 9.3858,
+      "t_original_ms_std": 0.1165,
+      "t_solution_ms_mean": 2.2069,
+      "t_solution_ms_std": 0.0062,
+      "speedup": 4.2529
+    },
+    {
+      "label": "bp0-multich (128 x 20000)",
+      "kind": "bp0",
+      "scored": true,
+      "reps_orig": 5,
+      "reps": 10,
+      "t_original_ms_mean": 105.2361,
+      "t_original_ms_std": 7.8466,
+      "t_solution_ms_mean": 39.8239,
+      "t_solution_ms_std": 0.0813,
+      "speedup": 2.6425
+    },
+    {
+      "label": "multiseg-few (seg_len=500, nseg=50)",
+      "kind": "multiseg",
+      "scored": true,
+      "reps_orig": 44,
+      "reps": 132,
+      "t_original_ms_mean": 8.0994,
+      "t_original_ms_std": 0.137,
+      "t_solution_ms_mean": 3.7202,
+      "t_solution_ms_std": 0.0066,
+      "speedup": 2.1771
+    },
+    {
+      "label": "multiseg-many (seg_len=500, nseg=500)",
+      "kind": "multiseg",
+      "scored": true,
+      "reps_orig": 7,
+      "reps": 14,
+      "t_original_ms_mean": 78.5283,
+      "t_original_ms_std": 0.1463,
+      "t_solution_ms_mean": 36.4069,
+      "t_solution_ms_std": 0.0658,
+      "speedup": 2.157
+    },
+    {
+      "label": "multiseg-very-many (seg_len=500, nseg=2000)",
+      "kind": "multiseg",
+      "scored": true,
+      "reps_orig": 2,
+      "reps": 4,
+      "t_original_ms_mean": 315.4509,
+      "t_original_ms_std": 0.4687,
+      "t_solution_ms_mean": 146.4136,
+      "t_solution_ms_std": 0.062,
+      "speedup": 2.1545
+    },
+    {
+      "label": "constant-guard (N=500000)",
+      "kind": "constant",
+      "scored": false,
+      "reps_orig": 1000,
+      "reps": 1000,
+      "t_original_ms_mean": 0.4524,
+      "t_original_ms_std": 0.0012,
+      "t_solution_ms_mean": 0.4481,
+      "t_solution_ms_std": 0.0004,
+      "speedup": 1.0095
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167022",
+    "array_job_id": "2167017",
+    "array_task_id": "4",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 23,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

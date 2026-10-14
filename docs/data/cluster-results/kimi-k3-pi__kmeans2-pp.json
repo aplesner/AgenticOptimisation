@@ -1,0 +1,242 @@
+{
+  "run": "kimi-k3-pi__kmeans2-pp",
+  "task": "kmeans2-pp",
+  "timestamp": "2026-08-09T17:52:09+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 23.6823,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 27778,
+    "input_tokens": 134144,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 597504,
+    "total_cost_usd": 0.9983531999999999,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 27778,
+    "reasoning_seconds": 595.4,
+    "tool_seconds": 2.6,
+    "reasoning_fraction": 0.996,
+    "reasoning_tokens": 16785,
+    "assistant_messages": 21,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 23,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast, bit-exact reimplementation of ``scipy.cluster.vq.kmeans2``.\n\nThe k-means++ seeding path (``minit='++'``) maintains a running\nminimum-squared-distance array instead of recomputing the full ``cdist``\nagainst all previously chosen centers on every iteration.  This reduces the\nseeding cost from O(k^2 * N * d) to O(k * N * d) while remaining bit-for-bit\nidentical to the original: row ``j`` of ``cdist(A, B)`` depends only on\n``A[j]`` and ``B``, so folding in one new center row per iteration with\n``np.minimum`` produces exactly the same ``D2`` array as\n``cdist(init[:i, :], data).min(axis=0)``.\n\nThe RNG stream is consumed identically to the original: one integer draw\n(``rng_integers(rng, N)``) for the first center, then exactly one\n``rng.uniform()`` per subsequent center.  ``rng`` is normalized with\n``np.random.default_rng`` just like the pinned original (which is wrapped by\n``_transition_to_rng``).\n\"\"\"\n\nimport warnings\n\nimport numpy as np\nfrom scipy.spatial.distance import cdist\nfrom scipy.cluster.vq import vq, _vq\nfrom scipy._lib._util import rng_integers\n\n__all__ = ['ClusterError', 'kmeans2']\n\n\nclass ClusterError(Exception):\n    \"\"\"\n    An ``Exception`` raised during clustering.\n    \"\"\"\n    pass\n\n\ndef _kpoints(data, k, rng):\n    \"\"\"Pick k points at random in data (one row = one observation).\"\"\"\n    idx = rng.choice(data.shape[0], size=int(k), replace=False)\n    # convert to array with default integer dtype (avoids numpy#25607)\n    idx = np.asarray(idx, dtype=np.asarray([1]).dtype)\n    return np.take(data, idx, axis=0)\n\n\ndef _krandinit(data, k, rng):\n    \"\"\"Returns k samples of a Gaussian fitted to the data.\"\"\"\n    mu = np.mean(data, axis=0)\n    k = np.asarray(k)\n\n    if data.ndim == 1:\n        _cov = np.cov(data)\n        x = rng.standard_normal(size=k)\n        x = np.asarray(x)\n        x *= np.sqrt(_cov)\n    elif data.shape[1] > data.shape[0]:\n        # initialize when the covariance matrix is rank deficient\n        _, s, vh = np.linalg.svd(data - mu, full_matrices=False)\n        x = rng.standard_normal(size=(k, s.size))\n        x = np.asarray(x)\n        sVh = s[:, None] * vh / np.sqrt(data.shape[0] - np.asarray(1.))\n        x = x @ sVh\n    else:\n        _cov = np.atleast_2d(np.cov(data.T))\n\n        # k rows, d cols (one row = one obs)\n        # Generate k sample of a random variable ~ Gaussian(mu, cov)\n        x = rng.standard_normal(size=(k, mu.size))\n        x = np.asarray(x)\n        x = x @ np.linalg.cholesky(_cov).T\n\n    x += mu\n    return x\n\n\ndef _kpp(data, k, rng):\n    \"\"\"Pick k points in the data based on the kmeans++ method.\n\n    Same arithmetic and RNG consumption as SciPy's ``_kpp``, but the\n    squared distance to the nearest already-chosen center is maintained\n    incrementally: after center ``i-1`` is chosen, only its distances to the\n    data are computed and folded into the running minimum.  Since each row\n    of ``cdist`` is computed independently, the result is bit-identical to\n    recomputing ``cdist(init[:i, :], data).min(axis=0)`` every iteration.\n    \"\"\"\n    ndim = data.ndim\n    if ndim == 1:\n        data = data[:, None]\n\n    dims = data.shape[1]\n\n    init = np.empty((int(k), dims))\n\n    D2 = None\n    for i in range(k):\n        if i == 0:\n            data_idx = rng_integers(rng, data.shape[0])\n        else:\n            # Squared distances from the newest center to every data point;\n            # bit-identical to row i-1 of the original's full cdist call.\n            D2_new = cdist(init[i - 1:i, :], data, metric='sqeuclidean')[0]\n            if D2 is None:\n                D2 = D2_new\n            else:\n                np.minimum(D2, D2_new, out=D2)\n            probs = D2 / D2.sum()\n            cumprobs = probs.cumsum()\n            r = rng.uniform()\n            data_idx = int(np.searchsorted(cumprobs, r))\n\n        init[i, :] = data[data_idx, :]\n\n    if ndim == 1:\n        init = init[:, 0]\n    return init\n\n\n_valid_init_meth = {'random': _krandinit, 'points': _kpoints, '++': _kpp}\n\n\ndef _missing_warn():\n    \"\"\"Print a warning when called.\"\"\"\n    warnings.warn(\"One of the clusters is empty. \"\n                  \"Re-run kmeans with a different initialization.\",\n                  stacklevel=3)\n\n\ndef _missing_raise():\n    \"\"\"Raise a ClusterError when called.\"\"\"\n    raise ClusterError(\"One of the clusters is empty. \"\n                       \"Re-run kmeans with a different initialization.\")\n\n\n_valid_miss_meth = {'warn': _missing_warn, 'raise': _missing_raise}\n\n\ndef kmeans2(data, k, iter=10, thresh=1e-5, minit='random',\n            missing='warn', check_finite=True, *, rng=None):\n    \"\"\"\n    Classify a set of observations into k clusters using the k-means\n    algorithm.\n\n    Behaviourally identical to ``scipy.cluster.vq.kmeans2`` (same results,\n    same RNG stream consumption, same errors), with an O(k * N * d)\n    k-means++ seeding path instead of O(k^2 * N * d).\n\n    Parameters\n    ----------\n    data : ndarray\n        A 'M' by 'N' array of 'M' observations in 'N' dimensions or a length\n        'M' array of 'M' 1-D observations.\n    k : int or ndarray\n        The number of clusters to form as well as the number of\n        centroids to generate. If `minit` initialization string is\n        'matrix', or if an ndarray is given instead, it is\n        interpreted as initial cluster to use instead.\n    iter : int, optional\n        Number of iterations of the k-means algorithm to run.\n    thresh : float, optional\n        (not used yet)\n    minit : str, optional\n        Method for initialization: 'random', 'points', '++' or 'matrix'.\n    missing : str, optional\n        Method to deal with empty clusters: 'warn' or 'raise'.\n    check_finite : bool, optional\n        Whether to check that the input matrices contain only finite\n        numbers.\n    rng : `numpy.random.Generator`, optional\n        Pseudorandom number generator state, normalized with\n        ``numpy.random.default_rng``.\n\n    Returns\n    -------\n    centroid : ndarray\n        A 'k' by 'N' array of centroids found at the last iteration of\n        k-means.\n    label : ndarray\n        label[i] is the code or index of the centroid the\n        ith observation is closest to.\n    \"\"\"\n    if int(iter) < 1:\n        raise ValueError(f\"Invalid iter ({iter}), must be a positive integer.\")\n    try:\n        miss_meth = _valid_miss_meth[missing]\n    except KeyError as e:\n        raise ValueError(f\"Unknown missing method {missing!r}\") from e\n\n    data = np.asarray(data)\n    if check_finite and not np.all(np.isfinite(data)):\n        raise ValueError(\"array must not contain infs or NaNs\")\n    code_book = np.array(k)\n    if data.ndim == 1:\n        d = 1\n    elif data.ndim == 2:\n        d = data.shape[1]\n    else:\n        raise ValueError(\"Input of rank > 2 is not supported.\")\n\n    if data.size < 1 or code_book.size < 1:\n        raise ValueError(\"Empty input is not supported.\")\n\n    # If k is not a single value, it should be compatible with data's shape\n    if minit == 'matrix' or code_book.size > 1:\n        if data.ndim != code_book.ndim:\n            raise ValueError(\"k array doesn't match data rank\")\n        nc = code_book.shape[0]\n        if data.ndim > 1 and code_book.shape[1] != d:\n            raise ValueError(\"k array doesn't match data dimension\")\n    else:\n        nc = int(code_book)\n\n        if nc < 1:\n            raise ValueError(\n                f\"Cannot ask kmeans2 for {nc} clusters (k was {code_book})\"\n            )\n        elif nc != code_book:\n            warnings.warn(\"k was not an integer, was converted.\", stacklevel=2)\n\n        try:\n            init_meth = _valid_init_meth[minit]\n        except KeyError as e:\n            raise ValueError(f\"Unknown init method {minit!r}\") from e\n        else:\n            rng = np.random.default_rng(rng)\n            code_book = init_meth(data, code_book, rng)\n\n    data = np.asarray(data)\n    code_book = np.asarray(code_book)\n    for _ in range(iter):\n        # Compute the nearest neighbor for each obs using the current code book\n        label = vq(data, code_book, check_finite=check_finite)[0]\n        # Update the code book by computing centroids\n        new_code_book, has_members = _vq.update_cluster_means(data, label, nc)\n        if not has_members.all():\n            miss_meth()\n            # Set the empty clusters to their previous positions\n            new_code_book[~has_members] = code_book[~has_members]\n        code_book = new_code_book\n\n    return code_book, label\n",
+  "solution_sha256": "7240bc1850257b97e9476b07cdcf23ac819ed57f40b6a007e011bc32fd68eb92",
+  "suspicious_references": [
+    "_kpp",
+    "_krandinit",
+    "_kpoints",
+    "_valid_init_meth"
+  ],
+  "interface": [
+    {
+      "name": "does not delegate to installed target",
+      "ok": true
+    },
+    {
+      "name": "invalid minit raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "invalid missing method raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "k=0 raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "negative k raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "empty input raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "rank > 2 input raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "iter=0 raises the same error as the original",
+      "ok": true
+    },
+    {
+      "name": "non-integer k with minit='++' matches the original's quirky TypeError",
+      "ok": true
+    },
+    {
+      "name": "minit='matrix' path matches the original",
+      "ok": true
+    },
+    {
+      "name": "does not mutate the input data array",
+      "ok": true
+    },
+    {
+      "name": "advances a shared rng.Generator identically to the original",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "case": "pp-basic-int",
+      "ok": true
+    },
+    {
+      "case": "pp-basic-gen",
+      "ok": true
+    },
+    {
+      "case": "pp-1d",
+      "ok": true
+    },
+    {
+      "case": "pp-float32",
+      "ok": true
+    },
+    {
+      "case": "pp-k-near-N",
+      "ok": true
+    },
+    {
+      "case": "pp-k-gt-N",
+      "ok": true
+    },
+    {
+      "case": "pp-blobs-iter1",
+      "ok": true
+    },
+    {
+      "case": "pp-blobs-iter25",
+      "ok": true
+    },
+    {
+      "case": "pp-check-finite-false",
+      "ok": true
+    },
+    {
+      "case": "pp-missing-warn-empty",
+      "ok": true
+    },
+    {
+      "case": "pp-missing-raise",
+      "ok": true
+    },
+    {
+      "case": "pp-large-k",
+      "ok": true
+    },
+    {
+      "case": "default-minit-random",
+      "ok": true
+    },
+    {
+      "case": "minit-points",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "case": "k300",
+      "k": 300,
+      "n": 2000,
+      "d": 8,
+      "reps": 20,
+      "reps_orig": 6,
+      "t_original_ms_mean": 509.1524,
+      "t_original_ms_std": 0.3391,
+      "t_solution_ms_mean": 48.7186,
+      "t_solution_ms_std": 0.0362,
+      "speedup": 10.4509
+    },
+    {
+      "case": "k600",
+      "k": 600,
+      "n": 2000,
+      "d": 8,
+      "reps": 20,
+      "reps_orig": 2,
+      "t_original_ms_mean": 1838.1909,
+      "t_original_ms_std": 1.4657,
+      "t_solution_ms_mean": 93.0324,
+      "t_solution_ms_std": 0.2612,
+      "speedup": 19.7586
+    },
+    {
+      "case": "k1000",
+      "k": 1000,
+      "n": 2000,
+      "d": 8,
+      "reps": 20,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4955.0076,
+      "t_original_ms_std": 5.9619,
+      "t_solution_ms_mean": 151.3166,
+      "t_solution_ms_std": 0.1582,
+      "speedup": 32.746
+    },
+    {
+      "case": "mixed-Nd",
+      "k": 1000,
+      "n": 4000,
+      "d": 4,
+      "reps": 18,
+      "reps_orig": 1,
+      "t_original_ms_mean": 6434.2804,
+      "t_original_ms_std": 3.1728,
+      "t_solution_ms_mean": 175.1173,
+      "t_solution_ms_std": 0.1424,
+      "speedup": 36.7427
+    },
+    {
+      "case": "mixed-d16",
+      "k": 800,
+      "n": 1000,
+      "d": 16,
+      "reps": 20,
+      "reps_orig": 2,
+      "t_original_ms_mean": 2799.5018,
+      "t_original_ms_std": 0.5019,
+      "t_solution_ms_mean": 93.3693,
+      "t_solution_ms_std": 0.1762,
+      "speedup": 29.9831
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167359",
+    "array_job_id": "2167340",
+    "array_task_id": "10",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 143,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

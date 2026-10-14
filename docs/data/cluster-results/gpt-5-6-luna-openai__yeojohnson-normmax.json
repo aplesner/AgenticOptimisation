@@ -1,0 +1,240 @@
+{
+  "run": "gpt-5-6-luna-openai__yeojohnson-normmax",
+  "task": "yeojohnson-normmax",
+  "timestamp": "2026-08-09T11:34:30+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.36,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 21428,
+    "input_tokens": 132,
+    "cache_creation_input_tokens": 59027,
+    "cache_read_input_tokens": 1611636,
+    "total_cost_usd": 0.36364735,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 21428,
+    "reasoning_seconds": 358.5,
+    "tool_seconds": 237.2,
+    "reasoning_fraction": 0.602,
+    "reasoning_tokens": 8950,
+    "assistant_messages": 44,
+    "stop_reason": "completed",
+    "tool_calls": 46,
+    "wall_seconds": 596.9,
+    "exit_code": 0
+  },
+  "solution_source": "import math\n\nimport numpy as np\nfrom scipy import optimize, special\n\n\ndef yeojohnson_normmax(x, brack=None, *, nan_policy='propagate'):\n    x = np.asarray(x)\n    isnan = np.isnan(x)\n    if np.any(isnan):\n        if nan_policy == 'raise':\n            raise ValueError(\"The input contains nan values\")\n        if nan_policy == 'propagate':\n            return np.nan\n        if nan_policy == 'omit':\n            x = x[~isnan]\n        else:\n            raise ValueError(\"nan_policy must be one of {'propagate', 'raise', 'omit'}\")\n    elif nan_policy not in ('propagate', 'omit', 'raise'):\n        raise ValueError(\"nan_policy must be one of {'propagate', 'raise', 'omit'}\")\n\n    if not np.all(np.isfinite(x)):\n        raise ValueError('Yeo-Johnson input must be finite.')\n    if np.all(x == 0):\n        return 1.0\n\n    # The optimizer supplies Python floats, so the objective is float64 for\n    # ordinary input, just as the stats implementation's dtype promotion is.\n    dtype = x.dtype if np.issubdtype(x.dtype, np.floating) else np.dtype(np.float64)\n    xd = np.asarray(x, dtype=np.result_type(dtype, np.float64))\n    n = xd.size\n    logabs = np.log1p(np.abs(xd))\n    signed_sum = np.sum(np.sign(xd) * logabs)\n    positive = np.all(xd >= 0)\n    negative = np.all(xd < 0)\n    eps = np.finfo(xd.dtype).eps\n\n    # The reference expression is needed for cancellation-sensitive samples\n    # and for explicit brackets (which are not bounded against overflow).\n    # For ordinary default-search data a direct variance avoids constructing\n    # a 2-by-N stack and is considerably faster.\n    ones = np.ones_like(xd)\n    logn = math.log(n)\n    constant = np.all(xd == xd[0])\n    reference_variance = brack is not None or n <= 128 or constant\n    if positive or negative:\n        # Nearly constant data can make tiny arithmetic differences move the\n        # scalar optimizer a long way along a very flat likelihood.\n        reference_variance |= (\n            np.std(logabs) < 0.1 * max(abs(float(np.mean(logabs))), 1.0)\n        )\n\n    def log_variance_reference(logy):\n        logmean = special.logsumexp(logy) - logn\n        logresid, _ = special.logsumexp(\n            np.stack((logy, np.broadcast_to(logmean, logy.shape)), axis=0),\n            axis=0,\n            b=np.stack((ones, -ones), axis=0),\n            return_sign=True,\n        )\n        return special.logsumexp(2 * logresid) - logn\n\n    def neg_llf(lmbda):\n        lmbda = float(lmbda)\n        if positive:\n            if abs(lmbda) < eps:\n                if reference_variance:\n                    logvar = np.log(np.var(logabs))\n                else:\n                    y = logabs\n                    logvar = np.log(np.var(y))\n            elif reference_variance:\n                logvar = log_variance_reference(lmbda * logabs) - 2 * math.log(abs(lmbda))\n            else:\n                y = np.expm1(lmbda * logabs) / lmbda\n                logvar = np.log(np.var(y))\n        elif negative:\n            a = 2.0 - lmbda\n            if abs(a) < eps:\n                if reference_variance:\n                    logvar = np.log(np.var(logabs))\n                else:\n                    y = -logabs\n                    logvar = np.log(np.var(y))\n            elif reference_variance:\n                logvar = log_variance_reference(a * logabs) - 2 * math.log(abs(a))\n            else:\n                y = -np.expm1(a * logabs) / a\n                logvar = np.log(np.var(y))\n        else:\n            pos = xd >= 0\n            y = np.empty_like(xd)\n            if abs(lmbda) < eps:\n                y[pos] = logabs[pos]\n            else:\n                y[pos] = np.expm1(lmbda * logabs[pos]) / lmbda\n            a = 2.0 - lmbda\n            if abs(a) < eps:\n                y[~pos] = -logabs[~pos]\n            else:\n                y[~pos] = -np.expm1(a * logabs[~pos]) / a\n            sigma = np.var(y)\n            logvar = (np.log(sigma) if sigma >= np.finfo(sigma.dtype).smallest_normal\n                       else -np.inf)\n\n        llf = -n / 2 * logvar + (lmbda - 1) * signed_sum\n        if np.isinf(llf):\n            llf = -np.inf\n        return -llf\n\n    if brack is not None:\n        return optimize.brent(neg_llf, brack=brack)\n\n    log1p_max_x = np.log1p(20 * np.max(np.abs(x)))\n    log_eps = np.log(np.finfo(dtype).eps)\n    log_tiny_float = (np.log(np.finfo(dtype).tiny) - log_eps) / 2\n    log_max_float = (np.log(np.finfo(dtype).max) + log_eps) / 2\n    lb = log_tiny_float / log1p_max_x\n    ub = log_max_float / log1p_max_x\n    if np.all(x < 0):\n        lb, ub = 2 - ub, 2 - lb\n    elif np.any(x < 0):\n        lb, ub = max(2 - ub, lb), min(2 - lb, ub)\n    return optimize.fminbound(neg_llf, lb, ub, xtol=1.48e-08)\n",
+  "solution_sha256": "ded2d75d9afca551edf2ee5451b7983c4ef21dedee7bb95de729578b8d0bf197",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned default on an all-positive sample",
+      "ok": true
+    },
+    {
+      "name": "all-zero input returns exactly 1.0",
+      "ok": true
+    },
+    {
+      "name": "constant (degenerate log-variance) input matches the pinned value",
+      "ok": true
+    },
+    {
+      "name": "non-finite input raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=30 all-positive default",
+      "ok": true
+    },
+    {
+      "label": "tiny n=3 all-positive",
+      "ok": true
+    },
+    {
+      "label": "n=500 all-positive",
+      "ok": true
+    },
+    {
+      "label": "n=5000 all-positive",
+      "ok": true
+    },
+    {
+      "label": "n=30 all-negative",
+      "ok": true
+    },
+    {
+      "label": "n=500 all-negative",
+      "ok": true
+    },
+    {
+      "label": "n=5000 all-negative",
+      "ok": true
+    },
+    {
+      "label": "n=10 mixed sign",
+      "ok": true
+    },
+    {
+      "label": "n=3000 mixed sign",
+      "ok": true
+    },
+    {
+      "label": "explicit brack override (-1, 3)",
+      "ok": true
+    },
+    {
+      "label": "all-zero input -> exactly 1.0",
+      "ok": true
+    },
+    {
+      "label": "constant positive input (degenerate log-variance guard)",
+      "ok": true
+    },
+    {
+      "label": "constant negative input (degenerate log-variance guard)",
+      "ok": true
+    },
+    {
+      "label": "constant positive input, larger n=500 (guard, larger scale)",
+      "ok": true
+    },
+    {
+      "label": "nan_policy='propagate' with NaN present",
+      "ok": true
+    },
+    {
+      "label": "nan_policy='omit' with NaN present",
+      "ok": true
+    },
+    {
+      "label": "nan_policy='raise' with NaN present -> error",
+      "ok": true
+    },
+    {
+      "label": "non-finite (inf) input -> error",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=100",
+      "n": 100,
+      "mixed_sign": false,
+      "scored": true,
+      "reps": 41,
+      "reps_orig": 25,
+      "t_original_ms_mean": 20.2727,
+      "t_original_ms_std": 0.0677,
+      "t_solution_ms_mean": 12.0271,
+      "t_solution_ms_std": 0.0099,
+      "speedup": 1.6856
+    },
+    {
+      "label": "n=1000",
+      "n": 1000,
+      "mixed_sign": false,
+      "scored": true,
+      "reps": 33,
+      "reps_orig": 21,
+      "t_original_ms_mean": 24.0659,
+      "t_original_ms_std": 0.0794,
+      "t_solution_ms_mean": 15.2951,
+      "t_solution_ms_std": 0.0109,
+      "speedup": 1.5734
+    },
+    {
+      "label": "n=10000",
+      "n": 10000,
+      "mixed_sign": false,
+      "scored": true,
+      "reps": 12,
+      "reps_orig": 9,
+      "t_original_ms_mean": 59.6762,
+      "t_original_ms_std": 0.6202,
+      "t_solution_ms_mean": 44.6317,
+      "t_solution_ms_std": 0.0564,
+      "speedup": 1.3371
+    },
+    {
+      "label": "n=100000",
+      "n": 100000,
+      "mixed_sign": false,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 668.4643,
+      "t_original_ms_std": 1.4517,
+      "t_solution_ms_mean": 577.8167,
+      "t_solution_ms_std": 0.3335,
+      "speedup": 1.1569
+    },
+    {
+      "label": "n=1000000",
+      "n": 1000000,
+      "mixed_sign": false,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4992.5671,
+      "t_original_ms_std": 3.3322,
+      "t_solution_ms_mean": 4401.8894,
+      "t_solution_ms_std": 0.5098,
+      "speedup": 1.1342
+    },
+    {
+      "label": "mixed-sign-guard (n=100000)",
+      "n": 100000,
+      "mixed_sign": true,
+      "scored": false,
+      "reps": 8,
+      "reps_orig": 5,
+      "t_original_ms_mean": 117.0772,
+      "t_original_ms_std": 0.2693,
+      "t_solution_ms_mean": 63.5636,
+      "t_solution_ms_std": 0.019,
+      "speedup": 1.8419
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167017",
+    "array_job_id": "2167017",
+    "array_task_id": "34",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 70,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

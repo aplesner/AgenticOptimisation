@@ -1,0 +1,248 @@
+{
+  "run": "glm-5-2__sparse-expm",
+  "task": "sparse-expm",
+  "timestamp": "2026-08-09T18:31:08+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 0.9991,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 32285,
+    "input_tokens": 92990,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 879616,
+    "total_cost_usd": 0.27501614783999995,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 32285,
+    "reasoning_seconds": 574.9,
+    "tool_seconds": 24.1,
+    "reasoning_fraction": 0.96,
+    "reasoning_tokens": 20030,
+    "assistant_messages": 27,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 27,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"\nOptimized reimplementation of scipy.sparse.linalg.expm.\n\nFaithful port of the pinned scipy/sparse/linalg/_matfuncs.py logic,\nreimplemented from primitives (no import of the pinned module or its\nprivate helpers).\n\"\"\"\n\nimport numpy as np\nfrom scipy.linalg import solve, solve_triangular\nfrom scipy.sparse import issparse, tril, eye\nfrom scipy.sparse.linalg import spsolve, onenormest, LinearOperator\n\nUPPER_TRIANGULAR = 'upper_triangular'\n\n\ndef _ident_like(A):\n    if issparse(A):\n        out = eye(A.shape[0], A.shape[1], dtype=A.dtype)\n        return out.asformat(A.format)\n    else:\n        return np.eye(A.shape[0], A.shape[1], dtype=A.dtype)\n\n\ndef _onenorm(A):\n    if issparse(A):\n        return max(abs(A).sum(axis=0).flat)\n    else:\n        return np.linalg.norm(A, 1)\n\n\ndef _onenorm_matrix_power_nnm(A, p):\n    if int(p) != p or p < 0:\n        raise ValueError('expected non-negative integer p')\n    p = int(p)\n    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n        raise ValueError('expected A to be like a square matrix')\n    v = np.ones((A.shape[0], 1), dtype=float)\n    M = A.T\n    for i in range(p):\n        v = M.dot(v)\n    return np.max(v)\n\n\ndef _is_upper_triangular(A):\n    if issparse(A):\n        lower_part = tril(A, -1)\n        return lower_part.nnz == 0 or lower_part.count_nonzero() == 0\n    else:\n        return not np.tril(A, -1).any()\n\n\ndef _smart_matrix_product(A, B, alpha=None, structure=None):\n    if len(A.shape) != 2:\n        raise ValueError('expected A to be a rectangular matrix')\n    if len(B.shape) != 2:\n        raise ValueError('expected B to be a rectangular matrix')\n    f = None\n    if structure == UPPER_TRIANGULAR:\n        if not issparse(A) and not issparse(B):\n            import scipy.linalg\n            f, = scipy.linalg.get_blas_funcs(('trmm',), (A, B))\n    if f is not None:\n        if alpha is None:\n            alpha = 1.\n        out = f(alpha, A, B)\n    else:\n        if alpha is None:\n            out = A.dot(B)\n        else:\n            out = alpha * A.dot(B)\n    return out\n\n\nclass MatrixPowerOperator(LinearOperator):\n    def __init__(self, A, p, structure=None):\n        if A.ndim != 2 or A.shape[0] != A.shape[1]:\n            raise ValueError('expected A to be like a square matrix')\n        if p < 0:\n            raise ValueError('expected p to be a non-negative integer')\n        self._A = A\n        self._p = p\n        self._structure = structure\n        super().__init__(dtype=A.dtype, shape=A.shape)\n\n    def _matvec(self, x):\n        for i in range(self._p):\n            x = self._A.dot(x)\n        return x\n\n    def _rmatvec(self, x):\n        A_T = self._A.T\n        x = x.ravel()\n        for i in range(self._p):\n            x = A_T.dot(x)\n        return x\n\n    def _matmat(self, X):\n        for i in range(self._p):\n            X = _smart_matrix_product(self._A, X, structure=self._structure)\n        return X\n\n    @property\n    def T(self):\n        return MatrixPowerOperator(self._A.T, self._p)\n\n\nclass ProductOperator(LinearOperator):\n    def __init__(self, *args, **kwargs):\n        self._structure = kwargs.get('structure', None)\n        for A in args:\n            if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n                raise ValueError('expected square matrices')\n        shape = None\n        if args:\n            n = args[0].shape[0]\n            for A in args:\n                for d in A.shape:\n                    if d != n:\n                        raise ValueError('same shape required')\n            shape = (n, n)\n        dtype = np.result_type(*[x.dtype for x in args])\n        super().__init__(dtype=dtype, shape=shape)\n        self._operator_sequence = args\n\n    def _matvec(self, x):\n        for A in reversed(self._operator_sequence):\n            x = A.dot(x)\n        return x\n\n    def _rmatvec(self, x):\n        x = x.ravel()\n        for A in self._operator_sequence:\n            x = A.T.dot(x)\n        return x\n\n    def _matmat(self, X):\n        for A in reversed(self._operator_sequence):\n            X = _smart_matrix_product(A, X, structure=self._structure)\n        return X\n\n    @property\n    def T(self):\n        T_args = [A.T for A in reversed(self._operator_sequence)]\n        return ProductOperator(*T_args)\n\n\ndef _onenormest_matrix_power(A, p, t=2, itmax=5, compute_v=False,\n                             compute_w=False, structure=None):\n    return onenormest(MatrixPowerOperator(A, p, structure=structure))\n\n\ndef _onenormest_product(operator_seq, t=2, itmax=5, compute_v=False,\n                        compute_w=False, structure=None):\n    return onenormest(ProductOperator(*operator_seq, structure=structure))\n\n\nclass _ExpmPadeHelper:\n    def __init__(self, A, structure=None, use_exact_onenorm=False):\n        self.A = A\n        self._A2 = None\n        self._A4 = None\n        self._A6 = None\n        self._A8 = None\n        self._A10 = None\n        self._d4_exact = None\n        self._d6_exact = None\n        self._d8_exact = None\n        self._d10_exact = None\n        self._d4_approx = None\n        self._d6_approx = None\n        self._d8_approx = None\n        self._d10_approx = None\n        self.ident = _ident_like(A)\n        self.structure = structure\n        self.use_exact_onenorm = use_exact_onenorm\n\n    @property\n    def A2(self):\n        if self._A2 is None:\n            self._A2 = _smart_matrix_product(self.A, self.A,\n                                             structure=self.structure)\n        return self._A2\n\n    @property\n    def A4(self):\n        if self._A4 is None:\n            self._A4 = _smart_matrix_product(self.A2, self.A2,\n                                             structure=self.structure)\n        return self._A4\n\n    @property\n    def A6(self):\n        if self._A6 is None:\n            self._A6 = _smart_matrix_product(self.A4, self.A2,\n                                             structure=self.structure)\n        return self._A6\n\n    @property\n    def A8(self):\n        if self._A8 is None:\n            self._A8 = _smart_matrix_product(self.A6, self.A2,\n                                             structure=self.structure)\n        return self._A8\n\n    @property\n    def A10(self):\n        if self._A10 is None:\n            self._A10 = _smart_matrix_product(self.A4, self.A6,\n                                             structure=self.structure)\n        return self._A10\n\n    @property\n    def d4_tight(self):\n        if self._d4_exact is None:\n            self._d4_exact = _onenorm(self.A4) ** (1 / 4.)\n        return self._d4_exact\n\n    @property\n    def d6_tight(self):\n        if self._d6_exact is None:\n            self._d6_exact = _onenorm(self.A6) ** (1 / 6.)\n        return self._d6_exact\n\n    @property\n    def d8_tight(self):\n        if self._d8_exact is None:\n            self._d8_exact = _onenorm(self.A8) ** (1 / 8.)\n        return self._d8_exact\n\n    @property\n    def d10_tight(self):\n        if self._d10_exact is None:\n            self._d10_exact = _onenorm(self.A10) ** (1 / 10.)\n        return self._d10_exact\n\n    @property\n    def d4_loose(self):\n        if self.use_exact_onenorm:\n            return self.d4_tight\n        if self._d4_exact is not None:\n            return self._d4_exact\n        if self._d4_approx is None:\n            self._d4_approx = _onenormest_matrix_power(\n                self.A2, 2, structure=self.structure) ** (1 / 4.)\n        return self._d4_approx\n\n    @property\n    def d6_loose(self):\n        if self.use_exact_onenorm:\n            return self.d6_tight\n        if self._d6_exact is not None:\n            return self._d6_exact\n        if self._d6_approx is None:\n            self._d6_approx = _onenormest_matrix_power(\n                self.A2, 3, structure=self.structure) ** (1 / 6.)\n        return self._d6_approx\n\n    @property\n    def d8_loose(self):\n        if self.use_exact_onenorm:\n            return self.d8_tight\n        if self._d8_exact is not None:\n            return self._d8_exact\n        if self._d8_approx is None:\n            self._d8_approx = _onenormest_matrix_power(\n                self.A4, 2, structure=self.structure) ** (1 / 8.)\n        return self._d8_approx\n\n    @property\n    def d10_loose(self):\n        if self.use_exact_onenorm:\n            return self.d10_tight\n        if self._d10_exact is not None:\n            return self._d10_exact\n        if self._d10_approx is None:\n            self._d10_approx = _onenormest_product(\n                (self.A4, self.A6), structure=self.structure) ** (1 / 10.)\n        return self._d10_approx\n\n    def pade3(self):\n        b = (120., 60., 12., 1.)\n        U = _smart_matrix_product(self.A,\n                                  b[3] * self.A2 + b[1] * self.ident,\n                                  structure=self.structure)\n        V = b[2] * self.A2 + b[0] * self.ident\n        return U, V\n\n    def pade5(self):\n        b = (30240., 15120., 3360., 420., 30., 1.)\n        U = _smart_matrix_product(self.A,\n                                  b[5] * self.A4 + b[3] * self.A2 + b[1] * self.ident,\n                                  structure=self.structure)\n        V = b[4] * self.A4 + b[2] * self.A2 + b[0] * self.ident\n        return U, V\n\n    def pade7(self):\n        b = (17297280., 8648640., 1995840., 277200., 25200., 1512., 56., 1.)\n        U = _smart_matrix_product(self.A,\n                                  b[7] * self.A6 + b[5] * self.A4 + b[3] * self.A2 + b[1] * self.ident,\n                                  structure=self.structure)\n        V = b[6] * self.A6 + b[4] * self.A4 + b[2] * self.A2 + b[0] * self.ident\n        return U, V\n\n    def pade9(self):\n        b = (17643225600., 8821612800., 2075673600., 302702400., 30270240.,\n             2162160., 110880., 3960., 90., 1.)\n        U = _smart_matrix_product(self.A,\n                                  (b[9] * self.A8 + b[7] * self.A6 + b[5] * self.A4 +\n                                   b[3] * self.A2 + b[1] * self.ident),\n                                  structure=self.structure)\n        V = (b[8] * self.A8 + b[6] * self.A6 + b[4] * self.A4 +\n             b[2] * self.A2 + b[0] * self.ident)\n        return U, V\n\n    def pade13_scaled(self, s):\n        b = (64764752532480000., 32382376266240000., 7771770303897600.,\n             1187353796428800., 129060195264000., 10559470521600.,\n             670442572800., 33522128640., 1323241920., 40840800., 960960.,\n             16380., 182., 1.)\n        B = self.A * 2 ** -s\n        B2 = self.A2 * 2 ** (-2 * s)\n        B4 = self.A4 * 2 ** (-4 * s)\n        B6 = self.A6 * 2 ** (-6 * s)\n        U2 = _smart_matrix_product(B6,\n                                   b[13] * B6 + b[11] * B4 + b[9] * B2,\n                                   structure=self.structure)\n        U = _smart_matrix_product(B,\n                                  (U2 + b[7] * B6 + b[5] * B4 +\n                                   b[3] * B2 + b[1] * self.ident),\n                                  structure=self.structure)\n        V2 = _smart_matrix_product(B6,\n                                   b[12] * B6 + b[10] * B4 + b[8] * B2,\n                                   structure=self.structure)\n        V = V2 + b[6] * B6 + b[4] * B4 + b[2] * B2 + b[0] * self.ident\n        return U, V\n\n\ndef _ell(A, m):\n    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n        raise ValueError('expected A to be like a square matrix')\n    c_i = {3: 100800.,\n           5: 10059033600.,\n           7: 4487938430976000.,\n           9: 5914384781877411840000.,\n           13: 113250775606021113483283660800000000.}\n    abs_c_recip = c_i[m]\n    u = 2 ** -53\n    A_abs_onenorm = _onenorm_matrix_power_nnm(abs(A), 2 * m + 1)\n    if not A_abs_onenorm:\n        return 0\n    alpha = A_abs_onenorm / (_onenorm(A) * abs_c_recip)\n    log2_alpha_div_u = np.log2(alpha / u)\n    value = int(np.ceil(log2_alpha_div_u / (2 * m)))\n    return max(value, 0)\n\n\ndef _solve_P_Q(U, V, structure=None):\n    P = U + V\n    Q = -U + V\n    if issparse(U):\n        return spsolve(Q, P)\n    elif structure is None:\n        return solve(Q, P)\n    elif structure == UPPER_TRIANGULAR:\n        return solve_triangular(Q, P)\n    else:\n        raise ValueError('unsupported matrix structure: ' + str(structure))\n\n\ndef _exp_sinch(a, x):\n    if abs(x) < 0.0135:\n        x2 = x * x\n        return np.exp(a) * (1 + (x2 / 6.) * (1 + (x2 / 20.) * (1 + (x2 / 42.))))\n    else:\n        return (np.exp(a + x) - np.exp(a - x)) / (2 * x)\n\n\ndef _eq_10_42(lam_1, lam_2, t_12):\n    a = 0.5 * (lam_1 + lam_2)\n    b = 0.5 * (lam_1 - lam_2)\n    return t_12 * _exp_sinch(a, b)\n\n\ndef _fragment_2_1(X, T, s):\n    n = X.shape[0]\n    diag_T = np.ravel(T.diagonal().copy())\n    scale = 2 ** -s\n    exp_diag = np.exp(scale * diag_T)\n    for k in range(n):\n        X[k, k] = exp_diag[k]\n    for i in range(s - 1, -1, -1):\n        X = X.dot(X)\n        scale = 2 ** -i\n        exp_diag = np.exp(scale * diag_T)\n        for k in range(n):\n            X[k, k] = exp_diag[k]\n        for k in range(n - 1):\n            lam_1 = scale * diag_T[k]\n            lam_2 = scale * diag_T[k + 1]\n            t_12 = scale * T[k, k + 1]\n            value = _eq_10_42(lam_1, lam_2, t_12)\n            X[k, k + 1] = value\n    return X\n\n\ndef _expm_core(A, use_exact_onenorm):\n    if isinstance(A, list | tuple | np.matrix):\n        A = np.asarray(A)\n    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:\n        raise ValueError('expected a square matrix')\n\n    if A.shape == (0, 0):\n        out = np.zeros([0, 0], dtype=A.dtype)\n        if issparse(A):\n            return A.__class__(out)\n        return out\n\n    if A.shape == (1, 1):\n        out = [[np.exp(A[0, 0])]]\n        if issparse(A):\n            return A.__class__(out)\n        return np.array(out)\n\n    if ((isinstance(A, np.ndarray) or issparse(A))\n            and not np.issubdtype(A.dtype, np.inexact)):\n        A = A.astype(float)\n\n    structure = UPPER_TRIANGULAR if _is_upper_triangular(A) else None\n\n    if use_exact_onenorm == \"auto\":\n        use_exact_onenorm = A.shape[0] < 200\n\n    h = _ExpmPadeHelper(A, structure=structure,\n                        use_exact_onenorm=use_exact_onenorm)\n\n    eta_1 = max(h.d4_loose, h.d6_loose)\n    if eta_1 < 1.495585217958292e-002 and _ell(h.A, 3) == 0:\n        U, V = h.pade3()\n        return _solve_P_Q(U, V, structure=structure)\n\n    eta_2 = max(h.d4_tight, h.d6_loose)\n    if eta_2 < 2.539398330063230e-001 and _ell(h.A, 5) == 0:\n        U, V = h.pade5()\n        return _solve_P_Q(U, V, structure=structure)\n\n    eta_3 = max(h.d6_tight, h.d8_loose)\n    if eta_3 < 9.504178996162932e-001 and _ell(h.A, 7) == 0:\n        U, V = h.pade7()\n        return _solve_P_Q(U, V, structure=structure)\n    if eta_3 < 2.097847961257068e+000 and _ell(h.A, 9) == 0:\n        U, V = h.pade9()\n        return _solve_P_Q(U, V, structure=structure)\n\n    eta_4 = max(h.d8_loose, h.d10_loose)\n    eta_5 = min(eta_3, eta_4)\n    theta_13 = 4.25\n    if eta_5 == 0:\n        s = 0\n    else:\n        s = max(int(np.ceil(np.log2(eta_5 / theta_13))), 0)\n    s = s + _ell(2 ** -s * h.A, 13)\n    U, V = h.pade13_scaled(s)\n    X = _solve_P_Q(U, V, structure=structure)\n    if structure == UPPER_TRIANGULAR:\n        X = _fragment_2_1(X, h.A, s)\n    else:\n        for i in range(s):\n            X = X.dot(X)\n    return X\n\n\ndef expm(A):\n    \"\"\"Compute the matrix exponential using Pade approximation (sparse).\"\"\"\n    return _expm_core(A, use_exact_onenorm='auto')\n",
+  "solution_sha256": "829bbff735480c48e87d6cca6578e6bbcd13db371f0da8fab0b1f7e2a7b5fd29",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.sparse.linalg.expm",
+      "_matfuncs",
+      "sparse.linalg.expm"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: expm(diag(1,2,3))",
+      "ok": true
+    },
+    {
+      "name": "handles (0,0) and (1,1) shapes like the pinned code",
+      "ok": true
+    },
+    {
+      "name": "output sparse class matches input sparse class",
+      "ok": true
+    },
+    {
+      "name": "non-square input raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=0-csc_array",
+      "ok": true
+    },
+    {
+      "label": "n=1-csc_array",
+      "ok": true
+    },
+    {
+      "label": "tiny-triangular-order3",
+      "ok": true
+    },
+    {
+      "label": "small-triangular-order5-9",
+      "ok": true
+    },
+    {
+      "label": "medium-triangular-order13-s0",
+      "ok": true
+    },
+    {
+      "label": "medium-triangular-order13-s1plus",
+      "ok": true
+    },
+    {
+      "label": "general-nontriangular-small",
+      "ok": true
+    },
+    {
+      "label": "general-nontriangular-order13",
+      "ok": true
+    },
+    {
+      "label": "lower-triangular",
+      "ok": true
+    },
+    {
+      "label": "diagonal-only",
+      "ok": true
+    },
+    {
+      "label": "zero-matrix",
+      "ok": true
+    },
+    {
+      "label": "complex-triangular",
+      "ok": true
+    },
+    {
+      "label": "integer-dtype",
+      "ok": true
+    },
+    {
+      "label": "csr-format-triangular",
+      "ok": true
+    },
+    {
+      "label": "csc-matrix-format",
+      "ok": true
+    },
+    {
+      "label": "csr-matrix-format",
+      "ok": true
+    },
+    {
+      "label": "single-off-diag-nonzero",
+      "ok": true
+    },
+    {
+      "label": "larger-triangular-order13",
+      "ok": true
+    },
+    {
+      "label": "invalid:non-square",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 950,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=950 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 934.3212,
+      "t_original_ms_std": 3.2819,
+      "t_solution_ms_mean": 939.9773,
+      "t_solution_ms_std": 2.5151,
+      "speedup": 0.994
+    },
+    {
+      "n": 1050,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1050 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1152.1535,
+      "t_original_ms_std": 5.7224,
+      "t_solution_ms_mean": 1147.594,
+      "t_solution_ms_std": 2.0353,
+      "speedup": 1.004
+    },
+    {
+      "n": 1150,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1150 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1510.4313,
+      "t_original_ms_std": 1.6947,
+      "t_solution_ms_mean": 1513.4055,
+      "t_solution_ms_std": 3.9369,
+      "speedup": 0.998
+    },
+    {
+      "n": 1250,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1250 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1798.8414,
+      "t_original_ms_std": 1.814,
+      "t_solution_ms_mean": 1801.3137,
+      "t_solution_ms_std": 4.6371,
+      "speedup": 0.9986
+    },
+    {
+      "n": 1300,
+      "density": 0.02,
+      "scored": true,
+      "label": "n=1300 upper-triangular",
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2061.9919,
+      "t_original_ms_std": 3.8083,
+      "t_solution_ms_mean": 2060.0822,
+      "t_solution_ms_std": 1.1551,
+      "speedup": 1.0009
+    },
+    {
+      "n": 3,
+      "density": 0.3,
+      "scored": false,
+      "label": "n=3 upper-triangular (unscored, regression guard)",
+      "reps": 134,
+      "reps_orig": 135,
+      "t_original_ms_mean": 3.7435,
+      "t_original_ms_std": 0.0033,
+      "t_solution_ms_mean": 3.7366,
+      "t_solution_ms_std": 0.0032,
+      "speedup": 1.0018
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167395",
+    "array_job_id": "2167340",
+    "array_task_id": "31",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 80,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

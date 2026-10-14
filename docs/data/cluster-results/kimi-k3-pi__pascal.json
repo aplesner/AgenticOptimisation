@@ -1,0 +1,325 @@
+{
+  "run": "kimi-k3-pi__pascal",
+  "task": "pascal",
+  "timestamp": "2026-08-09T18:05:29+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 312.2523,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19387,
+    "input_tokens": 52521,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 162816,
+    "total_cost_usd": 0.4972128,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19387,
+    "reasoning_seconds": 557.1,
+    "tool_seconds": 34.5,
+    "reasoning_fraction": 0.942,
+    "reasoning_tokens": 12954,
+    "assistant_messages": 11,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 11,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of scipy.linalg.pascal.\n\nKey facts used:\n  * Lower-triangular Pascal matrix: L[i, j] = C(i, j) for j <= i.\n  * Symmetric Pascal matrix: P[i, j] = sum_k C(i,k) C(j,k) = C(i+j, i)\n    (Vandermonde's identity), so P can be built directly without an\n    O(n**3) matrix product.\n  * Row recurrence for the symmetric matrix: P[i, :] = cumsum(P[i-1, :])\n    (hockey-stick identity), with P[0, :] = 1.\n\"\"\"\n\nimport numpy as np\nfrom scipy.special import comb as _comb\n\n_U64_LIMIT = 35  # matches the pinned implementation's dtype threshold\n\n\ndef _lower_u64(n):\n    L = np.zeros((n, n), dtype=np.uint64)\n    if n:\n        L[:, 0] = 1\n        for i in range(1, n):\n            L[i, 1:i + 1] = L[i - 1, 1:i + 1] + L[i - 1, :i]\n    return L\n\n\ndef _lower_obj(n):\n    L = np.zeros((n, n), dtype=object)\n    L[:, 0] = 1\n    for i in range(1, n):\n        L[i, 1:i + 1] = L[i - 1, 1:i + 1] + L[i - 1, :i]\n    return L\n\n\ndef _sym_u64(n):\n    p = np.empty((n, n), dtype=np.uint64)\n    if n:\n        p[0, :] = 1\n        for i in range(1, n):\n            np.cumsum(p[i - 1], out=p[i])\n    return p\n\n\ndef _sym_obj(n):\n    p = np.empty((n, n), dtype=object)\n    row = np.ones(n, dtype=object)\n    p[0] = row\n    for i in range(1, n):\n        row = np.cumsum(row)\n        p[i] = row\n    return p\n\n\ndef pascal(n, kind='symmetric', exact=True):\n    if kind not in ('symmetric', 'lower', 'upper'):\n        raise ValueError(\"kind must be 'symmetric', 'lower', or 'upper'\")\n\n    if exact:\n        if kind == 'symmetric':\n            if n >= _U64_LIMIT:\n                return _sym_obj(n)\n            # np.zeros((n, n)) raises ValueError for negative n, like pinned\n            return _sym_u64(n)\n        if n >= _U64_LIMIT:\n            L = _lower_obj(n)\n        else:\n            L = _lower_u64(n)\n        if kind == 'lower':\n            return L\n        return L.T\n    else:\n        i_g, j_g = np.ogrid[:n, :n]\n        if kind == 'symmetric':\n            return _comb(i_g + j_g, i_g)\n        if kind == 'lower':\n            return _comb(i_g, j_g)\n        return _comb(j_g, i_g)\n",
+  "solution_sha256": "3f0c9676cc52fc9e4e674454c8a66014d8d3b21f94b84db87582370fc82854c0",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.linalg.pascal",
+      "linalg.pascal"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: pascal(4)",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: pascal(4, kind='lower')",
+      "ok": true
+    },
+    {
+      "name": "invalid `kind` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (symmetric) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (lower) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "uint64<->object dtype boundary at n=34/35",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "n": 0,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=0 symmetric exact-int",
+      "ok": true
+    },
+    {
+      "n": 0,
+      "kind": "lower",
+      "exact": false,
+      "label": "n=0 lower float",
+      "ok": true
+    },
+    {
+      "n": 1,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=1 upper exact-int",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "kind": "symmetric",
+      "exact": false,
+      "label": "n=2 symmetric float",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=2 lower exact-int",
+      "ok": true
+    },
+    {
+      "n": 4,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=4 symmetric (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 4,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=4 lower (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=34 symmetric uint64 boundary",
+      "ok": true
+    },
+    {
+      "n": 35,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=35 symmetric object boundary",
+      "ok": true
+    },
+    {
+      "n": 9,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=9 upper exact-int",
+      "ok": true
+    },
+    {
+      "n": 17,
+      "kind": "symmetric",
+      "exact": false,
+      "label": "n=17 symmetric float",
+      "ok": true
+    },
+    {
+      "n": 25,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=25 lower exact-int",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=34 upper uint64 boundary",
+      "ok": true
+    },
+    {
+      "n": 35,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=35 lower object boundary",
+      "ok": true
+    },
+    {
+      "n": 50,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=50 symmetric object dtype (docstring: pascal(50)[-1,-1])",
+      "ok": true
+    },
+    {
+      "n": 60,
+      "kind": "upper",
+      "exact": false,
+      "label": "n=60 upper float",
+      "ok": true
+    },
+    {
+      "n": 90,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=90 lower object dtype",
+      "ok": true
+    },
+    {
+      "n": 120,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=120 symmetric object dtype, larger",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 200,
+      "kind": "symmetric",
+      "exact": true,
+      "scored": true,
+      "label": "n=200 symmetric exact=True",
+      "reps": 146,
+      "reps_orig": 1,
+      "t_original_ms_mean": 693.3805,
+      "t_original_ms_std": 0.6097,
+      "t_solution_ms_mean": 3.0889,
+      "t_solution_ms_std": 0.0019,
+      "speedup": 224.4739
+    },
+    {
+      "n": 250,
+      "kind": "symmetric",
+      "exact": true,
+      "scored": true,
+      "label": "n=250 symmetric exact=True",
+      "reps": 108,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1449.4129,
+      "t_original_ms_std": 1.534,
+      "t_solution_ms_mean": 4.5539,
+      "t_solution_ms_std": 0.0091,
+      "speedup": 318.2769
+    },
+    {
+      "n": 300,
+      "kind": "symmetric",
+      "exact": true,
+      "scored": true,
+      "label": "n=300 symmetric exact=True",
+      "reps": 77,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2683.4748,
+      "t_original_ms_std": 1.5976,
+      "t_solution_ms_mean": 6.2973,
+      "t_solution_ms_std": 0.0019,
+      "speedup": 426.1339
+    },
+    {
+      "n": 400,
+      "kind": "lower",
+      "exact": true,
+      "scored": false,
+      "label": "n=400 lower exact=True (unscored, see note above)",
+      "reps": 102,
+      "reps_orig": 1,
+      "t_original_ms_mean": 976.0657,
+      "t_original_ms_std": 4.3632,
+      "t_solution_ms_mean": 4.8411,
+      "t_solution_ms_std": 0.0018,
+      "speedup": 201.6227
+    },
+    {
+      "n": 500,
+      "kind": "lower",
+      "exact": true,
+      "scored": false,
+      "label": "n=500 lower exact=True (unscored, see note above)",
+      "reps": 62,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2060.621,
+      "t_original_ms_std": 4.2059,
+      "t_solution_ms_mean": 7.6871,
+      "t_solution_ms_std": 0.016,
+      "speedup": 268.0629
+    },
+    {
+      "n": 550,
+      "kind": "upper",
+      "exact": true,
+      "scored": false,
+      "label": "n=550 upper exact=True (unscored, see note above)",
+      "reps": 49,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2827.3304,
+      "t_original_ms_std": 10.891,
+      "t_solution_ms_mean": 10.0706,
+      "t_solution_ms_std": 0.0043,
+      "speedup": 280.7501
+    },
+    {
+      "n": 800,
+      "kind": "symmetric",
+      "exact": false,
+      "scored": false,
+      "label": "n=800 symmetric exact=False (unscored, regression guard)",
+      "reps": 5,
+      "reps_orig": 9,
+      "t_original_ms_mean": 84.8372,
+      "t_original_ms_std": 0.0658,
+      "t_solution_ms_mean": 68.6201,
+      "t_solution_ms_std": 0.0772,
+      "speedup": 1.2363
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167368",
+    "array_job_id": "2167340",
+    "array_task_id": "16",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 68,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

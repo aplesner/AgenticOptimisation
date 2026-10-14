@@ -11,6 +11,7 @@ Importable both as ``from common import ...`` (after
 standalone for a quick self-check (see ``__main__`` below).
 """
 
+import ast
 import json
 import math
 import os
@@ -35,6 +36,44 @@ MIN_SIZE = 2_000
 # Per-call output cap. Default 1.2 GB keeps peak (~4-5x) under an 8 GB
 # container. Override via BENCH_SIZE_CAP_BYTES on a bigger host.
 SIZE_CAP_OUTPUT_BYTES = int(os.environ.get("BENCH_SIZE_CAP_BYTES", 1_200_000_000))
+
+
+def code_only(source):
+    """Return `source` with comments and docstrings removed.
+
+    The substring anti-cheat scan (`_anticheat_note` in each verifier) looks
+    for the name of the routine the solution is supposed to replace. Run over
+    raw source it also fires on prose: two norminvgauss-ppf solutions were
+    flagged purely because their docstrings said what they were a faster
+    version of, while the code delegated to nothing. Those false positives are
+    expensive -- every one has to be read by hand, and a scan that mostly
+    cries wolf stops being read at all.
+
+    Delegation itself is caught by `check_no_delegation`, which is AST-based
+    and unaffected by this. This only cleans up the advisory scan.
+
+    Failure is deliberately non-fatal and non-silent-in-effect: unparseable
+    source falls back to being scanned raw, so a solution cannot suppress the
+    scan by being syntactically odd.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if not isinstance(body, list):
+            continue
+        node.body = [
+            stmt for stmt in body
+            if not (isinstance(stmt, ast.Expr)
+                    and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str))
+        ] or [ast.Pass()]
+    try:
+        return ast.unparse(tree)  # unparse never emits comments
+    except Exception:
+        return source
 
 
 def size_cap(dim):

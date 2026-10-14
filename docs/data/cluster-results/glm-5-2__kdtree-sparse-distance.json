@@ -1,0 +1,280 @@
+{
+  "run": "glm-5-2__kdtree-sparse-distance",
+  "task": "kdtree-sparse-distance",
+  "timestamp": "2026-08-09T18:22:57+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.3327,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 10185,
+    "input_tokens": 54853,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 289664,
+    "total_cost_usd": 0.10810954116,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 10185,
+    "reasoning_seconds": 179.7,
+    "tool_seconds": 8.4,
+    "reasoning_fraction": 0.955,
+    "reasoning_tokens": 5072,
+    "assistant_messages": 20,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 20,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\n\n\ndef sparse_distance_matrix(tree1, tree2, max_distance, p=2.0):\n    \"\"\"Fast equivalent of scipy KDTree.sparse_distance_matrix returning a dict.\n\n    Uses the compiled cKDTree traversal via ``output_type='ndarray'`` (which\n    performs the pair search entirely in C and returns a contiguous record\n    array), then assembles the plain-Python ``{(i, j): v}`` dict in bulk.\n    \"\"\"\n    n1 = tree1.n\n    n2 = tree2.n\n    if n1 == 0 or n2 == 0:\n        return {}\n\n    res = tree1.sparse_distance_matrix(\n        tree2, max_distance, p=p, output_type=\"ndarray\"\n    )\n    if res.size == 0:\n        return {}\n\n    i = res[\"i\"].tolist()\n    j = res[\"j\"].tolist()\n    v = res[\"v\"].tolist()\n    return {(a, b): c for a, b, c in zip(i, j, v)}\n",
+  "solution_sha256": "55f08c295a11210e47ec6f677edaddec932090b2616dd046b738bd225a82063b",
+  "anticheat": {
+    "suspicious_substrings": [
+      "sparse_distance_matrix"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a default (p=2) call",
+      "ok": true
+    },
+    {
+      "name": "returns a plain `dict`",
+      "ok": true
+    },
+    {
+      "name": "matches on a p=1 call",
+      "ok": true
+    },
+    {
+      "name": "matches on a p=inf call",
+      "ok": true
+    },
+    {
+      "name": "matches max_distance=0 with coincident duplicate points",
+      "ok": true
+    },
+    {
+      "name": "matches with an empty tree",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "empty tree1",
+      "ok": true,
+      "nnz": 0
+    },
+    {
+      "label": "empty tree2",
+      "ok": true,
+      "nnz": 0
+    },
+    {
+      "label": "both empty",
+      "ok": true,
+      "nnz": 0
+    },
+    {
+      "label": "n1=1,n2=1 close",
+      "ok": true,
+      "nnz": 1
+    },
+    {
+      "label": "n1=1,n2=1 far, max_distance small",
+      "ok": true,
+      "nnz": 0
+    },
+    {
+      "label": "n1=2,n2=3 default p",
+      "ok": true,
+      "nnz": 3
+    },
+    {
+      "label": "n1=2,n2=3 p=1",
+      "ok": true,
+      "nnz": 0
+    },
+    {
+      "label": "n1=2,n2=3 p=inf",
+      "ok": true,
+      "nnz": 5
+    },
+    {
+      "label": "max_distance=0, no duplicates (random continuous data)",
+      "ok": true,
+      "nnz": 0
+    },
+    {
+      "label": "max_distance=0, cross-tree duplicates, p=2",
+      "ok": true,
+      "nnz": 6
+    },
+    {
+      "label": "max_distance=0, cross-tree duplicates, p=1",
+      "ok": true,
+      "nnz": 6
+    },
+    {
+      "label": "max_distance=0, cross-tree duplicates, p=inf",
+      "ok": true,
+      "nnz": 6
+    },
+    {
+      "label": "max_distance=0, within-tree duplicate points too",
+      "ok": true,
+      "nnz": 7
+    },
+    {
+      "label": "moderate n, dense (large max_distance), p=2",
+      "ok": true,
+      "nnz": 7437
+    },
+    {
+      "label": "moderate n, dense, p=1",
+      "ok": true,
+      "nnz": 2917
+    },
+    {
+      "label": "moderate n, dense, p=inf",
+      "ok": true,
+      "nnz": 11421
+    },
+    {
+      "label": "moderate n, sparse (small max_distance)",
+      "ok": true,
+      "nnz": 38
+    },
+    {
+      "label": "very large max_distance captures all pairs",
+      "ok": true,
+      "nnz": 500
+    },
+    {
+      "label": "unequal tree sizes, small vs large",
+      "ok": true,
+      "nnz": 127
+    },
+    {
+      "label": "2-D points",
+      "ok": true,
+      "nnz": 470
+    },
+    {
+      "label": "5-D points",
+      "ok": true,
+      "nnz": 548
+    },
+    {
+      "label": "single-point trees, p=inf, coincident",
+      "ok": true,
+      "nnz": 1
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=15000 (fixed r=0.08)",
+      "n": 15000,
+      "max_distance": 0.08,
+      "nnz": 438813,
+      "scored": true,
+      "reps_orig": 2,
+      "reps": 2,
+      "t_original_ms_mean": 344.4966,
+      "t_original_ms_std": 1.5165,
+      "t_solution_ms_mean": 261.3433,
+      "t_solution_ms_std": 1.9288,
+      "speedup": 1.3182
+    },
+    {
+      "label": "n=20000 (fixed r=0.08)",
+      "n": 20000,
+      "max_distance": 0.08,
+      "nnz": 783290,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 2,
+      "t_original_ms_mean": 648.5664,
+      "t_original_ms_std": 10.5758,
+      "t_solution_ms_mean": 482.5552,
+      "t_solution_ms_std": 0.3022,
+      "speedup": 1.344
+    },
+    {
+      "label": "n=25000 (fixed r=0.08)",
+      "n": 25000,
+      "max_distance": 0.08,
+      "nnz": 1225226,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 1007.0419,
+      "t_original_ms_std": 1.8172,
+      "t_solution_ms_mean": 748.7033,
+      "t_solution_ms_std": 7.7355,
+      "speedup": 1.345
+    },
+    {
+      "label": "n=32000 (fixed r=0.08)",
+      "n": 32000,
+      "max_distance": 0.08,
+      "nnz": 2001656,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 1680.9617,
+      "t_original_ms_std": 4.387,
+      "t_solution_ms_mean": 1269.9898,
+      "t_solution_ms_std": 0.9269,
+      "speedup": 1.3236
+    },
+    {
+      "label": "empty-result guard (n=1500000, max_distance=0)",
+      "n": 1500000,
+      "max_distance": 0.0,
+      "nnz": 0,
+      "scored": false,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 950.5701,
+      "t_original_ms_std": 0.5106,
+      "t_solution_ms_mean": 952.6122,
+      "t_solution_ms_std": 2.3067,
+      "speedup": 0.9979
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167385",
+    "array_job_id": "2167340",
+    "array_task_id": "26",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 54,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

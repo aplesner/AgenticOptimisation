@@ -1,0 +1,298 @@
+{
+  "run": "kimi-k3-pi__legacy-istft",
+  "task": "legacy-istft",
+  "timestamp": "2026-08-09T17:54:58+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.754,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 22181,
+    "input_tokens": 94489,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 686592,
+    "total_cost_usd": 0.8221596000000002,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 22181,
+    "reasoning_seconds": 580.6,
+    "tool_seconds": 17.2,
+    "reasoning_fraction": 0.971,
+    "reasoning_tokens": 10304,
+    "assistant_messages": 31,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 32,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of the legacy scipy.signal.istft free function.\"\"\"\n\nimport warnings\n\nimport numpy as np\nfrom scipy import fft as sp_fft\nfrom scipy.signal.windows import get_window\n\n\ndef _ola_norm(win, nseg, nperseg, nstep, qp1, outputlength, dtype):\n    \"\"\"Overlap-add of win**2 at stride nstep, vectorized.\"\"\"\n    win2 = win**2\n    prow = np.zeros(qp1 * nstep, dtype=dtype)\n    prow[:nperseg] = win2\n    prow = prow.reshape(qp1, nstep)\n    buf = np.zeros((nseg + qp1 - 1, nstep), dtype=dtype)\n    for k in range(qp1):\n        buf[k:k + nseg] += prow[k]\n    return buf.reshape(-1)[:outputlength]\n\n\ndef istft(Zxx, fs=1.0, window='hann_periodic', nperseg=None, noverlap=None,\n          nfft=None, input_onesided=True, boundary=True, time_axis=-1,\n          freq_axis=-2, scaling='spectrum'):\n    # Make sure input is an ndarray of appropriate complex dtype\n    Zxx = np.asarray(Zxx)\n    if Zxx.dtype.kind != 'c':\n        Zxx = Zxx + 0j\n    freq_axis = int(freq_axis)\n    time_axis = int(time_axis)\n\n    if Zxx.ndim < 2:\n        raise ValueError('Input stft must be at least 2d!')\n\n    if freq_axis == time_axis:\n        raise ValueError('Must specify differing time and frequency axes!')\n\n    nseg = Zxx.shape[time_axis]\n\n    if input_onesided:\n        # Assume even segment length\n        n_default = 2*(Zxx.shape[freq_axis] - 1)\n    else:\n        n_default = Zxx.shape[freq_axis]\n\n    # Check windowing parameters\n    if nperseg is None:\n        nperseg = n_default\n    else:\n        nperseg = int(nperseg)\n        if nperseg < 1:\n            raise ValueError('nperseg must be a positive integer')\n\n    if nfft is None:\n        if (input_onesided) and (nperseg == n_default + 1):\n            # Odd nperseg, no FFT padding\n            nfft = nperseg\n        else:\n            nfft = n_default\n    elif nfft < nperseg:\n        raise ValueError('nfft must be greater than or equal to nperseg.')\n    else:\n        nfft = int(nfft)\n\n    if noverlap is None:\n        noverlap = nperseg//2\n    else:\n        noverlap = int(noverlap)\n    if noverlap >= nperseg:\n        raise ValueError('noverlap must be less than nperseg.')\n    nstep = nperseg - noverlap\n\n    # Rearrange axes if necessary\n    if time_axis != Zxx.ndim-1 or freq_axis != Zxx.ndim-2:\n        # Turn negative indices to positive for the call to transpose\n        if freq_axis < 0:\n            freq_axis = Zxx.ndim + freq_axis\n        if time_axis < 0:\n            time_axis = Zxx.ndim + time_axis\n        zouter = list(range(Zxx.ndim))\n        for ax in sorted([time_axis, freq_axis], reverse=True):\n            zouter.pop(ax)\n        Zxx = np.transpose(Zxx, zouter+[freq_axis, time_axis])\n\n    # Get window as array\n    if isinstance(window, str) or type(window) is tuple:\n        win = get_window(window, nperseg)\n    else:\n        win = np.asarray(window)\n        if len(win.shape) != 1:\n            raise ValueError('window must be 1-D')\n        if win.shape[0] != nperseg:\n            raise ValueError(f'window must have length of {nperseg}')\n\n    if scaling not in ('spectrum', 'psd'):\n        raise ValueError(f\"Parameter {scaling=} not in ['spectrum', 'psd']!\")\n\n    ifunc = sp_fft.irfft if input_onesided else sp_fft.ifft\n    xsubs = ifunc(Zxx, axis=-2, n=nfft)[..., :nperseg, :]\n\n    # Initialize output and normalization arrays\n    outputlength = nperseg + (nseg-1)*nstep\n\n    if np.result_type(win, xsubs) != xsubs.dtype:\n        win = win.astype(xsubs.dtype)\n\n    if scaling == 'spectrum':\n        xsubs *= win.sum()\n    else:  # 'psd'\n        xsubs *= np.sqrt(fs * sum(win**2))\n\n    # Vectorized overlap-add.\n    #\n    # Segment ii contributes its (windowed) nperseg samples to output\n    # positions [ii*nstep, ii*nstep + nperseg).  If the output is viewed as\n    # rows of length nstep, segment ii starts exactly at row ii, column 0\n    # and spans qp1 = ceil(nperseg/nstep) consecutive rows.  So: pad each\n    # windowed segment to qp1*nstep samples, reshape to (nseg, qp1, nstep),\n    # and add block k into output rows [k, k+nseg).  That is qp1 big\n    # vectorized adds (qp1 == 2 at the default 50% overlap) instead of a\n    # Python loop over all nseg segments.\n    qp1 = -(-nperseg // nstep)  # ceil(nperseg / nstep)\n    batch_shape = Zxx.shape[:-2]\n\n    # Windowed, scaled segments laid out as (batch..., nseg, qp1*nstep).\n    padded = np.zeros(batch_shape + (nseg, qp1 * nstep), dtype=xsubs.dtype)\n    np.multiply(xsubs.swapaxes(-1, -2), win, out=padded[..., :nperseg])\n    padded = padded.reshape(batch_shape + (nseg, qp1, nstep))\n\n    buf = np.zeros(batch_shape + (nseg + qp1 - 1, nstep), dtype=xsubs.dtype)\n    for k in range(qp1):\n        buf[..., k:k + nseg, :] += padded[..., :, k, :]\n    x = buf.reshape(batch_shape + (-1,))[..., :outputlength]\n\n    # Normalization weights via the same construction (1-D).\n    norm = _ola_norm(win, nseg, nperseg, nstep, qp1, outputlength,\n                     xsubs.dtype)\n\n    # Remove extension points\n    if boundary:\n        x = x[..., nperseg//2:-(nperseg//2)]\n        norm = norm[..., nperseg//2:-(nperseg//2)]\n\n    # Divide out normalization where non-tiny\n    if np.sum(norm > 1e-10) != len(norm):\n        warnings.warn(\n            \"NOLA condition failed, STFT may not be invertible.\"\n            + (\" Possibly due to missing boundary\" if not boundary else \"\"),\n            stacklevel=2\n        )\n    x /= np.where(norm > 1e-10, norm, 1.0)\n\n    if input_onesided:\n        x = x.real\n\n    # Put axes back\n    if x.ndim > 1:\n        if time_axis != Zxx.ndim-1:\n            if freq_axis < time_axis:\n                time_axis -= 1\n            x = np.moveaxis(x, -1, time_axis)\n\n    time = np.arange(x.shape[0])/float(fs)\n    return time, x\n",
+  "solution_sha256": "ad0fd8cda275549ca552ff700df11d1c1ae5f571e263066b9a4fb407b57ce679",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.istft"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches reference on a basic call",
+      "ok": true
+    },
+    {
+      "name": "matches reference on input_onesided=False",
+      "ok": true
+    },
+    {
+      "name": "Zxx.ndim < 2 raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "invalid scaling raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "pinned STFT output round-trips through the solution's ISTFT",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "default nperseg/noverlap (complex Zxx -> real x)",
+      "ok": true
+    },
+    {
+      "label": "small nperseg, non-default (low) noverlap",
+      "ok": true
+    },
+    {
+      "label": "nfft > nperseg (zero-padded FFT)",
+      "ok": true
+    },
+    {
+      "label": "odd nperseg, unpadded (nfft=None)",
+      "ok": true
+    },
+    {
+      "label": "noverlap = nperseg/4 (75% hop)",
+      "ok": true
+    },
+    {
+      "label": "input_onesided=False (twosided, complex output)",
+      "ok": true
+    },
+    {
+      "label": "complex input signal, twosided round trip components",
+      "ok": true
+    },
+    {
+      "label": "explicit array window (hamming)",
+      "ok": true
+    },
+    {
+      "label": "boundary=False (no boundary extension to strip)",
+      "ok": true
+    },
+    {
+      "label": "scaling='psd'",
+      "ok": true
+    },
+    {
+      "label": "time_axis=0, freq_axis=1 (swapped from default)",
+      "ok": true
+    },
+    {
+      "label": "extra leading batch dimension",
+      "ok": true
+    },
+    {
+      "label": "nperseg=None (inferred from Zxx shape)",
+      "ok": true
+    },
+    {
+      "label": "purely real-valued Zxx input (gets cast to complex)",
+      "ok": true
+    },
+    {
+      "label": "fs != 1.0, nperseg=100, noverlap=40",
+      "ok": true
+    },
+    {
+      "label": "minimal Zxx (2 segments)",
+      "ok": true
+    },
+    {
+      "label": "round trip: default hann_periodic, nperseg=128, noverlap=64",
+      "ok": true
+    },
+    {
+      "label": "round trip: complex signal, twosided",
+      "ok": true
+    },
+    {
+      "label": "round trip: nfft padding",
+      "ok": true
+    },
+    {
+      "label": "round trip: psd scaling",
+      "ok": true
+    },
+    {
+      "label": "Zxx.ndim < 2 raises",
+      "ok": true
+    },
+    {
+      "label": "freq_axis == time_axis raises",
+      "ok": true
+    },
+    {
+      "label": "nperseg < 1 raises",
+      "ok": true
+    },
+    {
+      "label": "nfft < nperseg raises",
+      "ok": true
+    },
+    {
+      "label": "noverlap >= nperseg raises",
+      "ok": true
+    },
+    {
+      "label": "array window with wrong length raises",
+      "ok": true
+    },
+    {
+      "label": "array window not 1-D raises",
+      "ok": true
+    },
+    {
+      "label": "invalid scaling raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "nperseg=192 (50% overlap) n=6M",
+      "nperseg": 192,
+      "noverlap": 96,
+      "n": 6000000,
+      "nseg": 62501,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 914.7732,
+      "t_original_ms_std": 6.8577,
+      "t_original_ms_median": 912.9876,
+      "t_solution_ms_mean": 444.3184,
+      "t_solution_ms_std": 0.5879,
+      "t_solution_ms_median": 444.1834,
+      "noise_pct_of_mean": 0.75,
+      "speedup": 2.0554
+    },
+    {
+      "label": "nperseg=256 (50% overlap) n=8M",
+      "nperseg": 256,
+      "noverlap": 128,
+      "n": 8000000,
+      "nseg": 62501,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1027.0206,
+      "t_original_ms_std": 5.566,
+      "t_original_ms_median": 1023.0689,
+      "t_solution_ms_mean": 553.6361,
+      "t_solution_ms_std": 1.2739,
+      "t_solution_ms_median": 553.3809,
+      "noise_pct_of_mean": 0.542,
+      "speedup": 1.8488
+    },
+    {
+      "label": "nperseg=512 (50% overlap) n=10M",
+      "nperseg": 512,
+      "noverlap": 256,
+      "n": 10000000,
+      "nseg": 39064,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 925.6252,
+      "t_original_ms_std": 1.0499,
+      "t_original_ms_median": 924.9736,
+      "t_solution_ms_mean": 545.369,
+      "t_solution_ms_std": 0.3278,
+      "t_solution_ms_median": 545.2669,
+      "noise_pct_of_mean": 0.113,
+      "speedup": 1.6964
+    },
+    {
+      "label": "nperseg=1024 (50% overlap) n=14M",
+      "nperseg": 1024,
+      "noverlap": 512,
+      "n": 14000000,
+      "nseg": 27345,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1216.6277,
+      "t_original_ms_std": 2.6306,
+      "t_original_ms_median": 1216.9201,
+      "t_solution_ms_mean": 828.8574,
+      "t_solution_ms_std": 0.8799,
+      "t_solution_ms_median": 828.7519,
+      "noise_pct_of_mean": 0.216,
+      "speedup": 1.4684
+    },
+    {
+      "label": "low-headroom-guard nperseg=2048 (50% overlap) n=16M",
+      "nperseg": 2048,
+      "noverlap": 1024,
+      "n": 16000000,
+      "nseg": 15626,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1241.8969,
+      "t_original_ms_std": 4.7396,
+      "t_original_ms_median": 1241.1001,
+      "t_solution_ms_mean": 991.0249,
+      "t_solution_ms_std": 0.4984,
+      "t_solution_ms_median": 990.7346,
+      "noise_pct_of_mean": 0.382,
+      "speedup": 1.2527
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167361",
+    "array_job_id": "2167340",
+    "array_task_id": "11",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 74,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

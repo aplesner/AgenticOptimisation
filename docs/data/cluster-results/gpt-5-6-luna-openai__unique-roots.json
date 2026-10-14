@@ -1,0 +1,259 @@
+{
+  "run": "gpt-5-6-luna-openai__unique-roots",
+  "task": "unique-roots",
+  "timestamp": "2026-08-09T11:32:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 14.8824,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 13410,
+    "input_tokens": 90,
+    "cache_creation_input_tokens": 92776,
+    "cache_read_input_tokens": 2078543,
+    "total_cost_usd": 0.40437430000000013,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 13410,
+    "reasoning_seconds": 295.2,
+    "tool_seconds": 55.7,
+    "reasoning_fraction": 0.841,
+    "reasoning_tokens": 6795,
+    "assistant_messages": 30,
+    "stop_reason": "completed",
+    "tool_calls": 31,
+    "wall_seconds": 352.1,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nfrom scipy.spatial import cKDTree\n\n\ndef unique_roots(p, tol=1e-3, rtype='min'):\n    if rtype in ('max', 'maximum'):\n        reduce = np.max\n        is_mean = False\n    elif rtype in ('min', 'minimum'):\n        reduce = np.min\n        is_mean = False\n    elif rtype in ('avg', 'mean'):\n        reduce = np.mean\n        is_mean = True\n    else:\n        raise ValueError(\"`rtype` must be one of \"\n                         \"{'max', 'maximum', 'min', 'minimum', 'avg', 'mean'}\")\n\n    p = np.asarray(p)\n    n = len(p)\n    points = np.empty((n, 2))\n    points[:, 0] = np.real(p)\n    points[:, 1] = np.imag(p)\n    tree = cKDTree(points)\n\n    used = np.zeros(n, dtype=bool)\n    p_unique = []\n    p_multiplicity = []\n\n    # Probe the first center before batching.  Besides avoiding a large\n    # object array in the common all-clustered case, this leaves the actual\n    # greedy ordering unchanged.  The batch path below is used when the\n    # neighborhood is small, which is the usual case for root sets.\n    if n:\n        group = tree.query_ball_point(points[0], tol)\n        if len(group) == 1:\n            used[0] = True\n            p_unique.append(reduce(p[0:1]) if is_mean else p[0])\n            p_multiplicity.append(1)\n        else:\n            group = [x for x in group if not used[x]]\n            p_unique.append(reduce(p[group]))\n            p_multiplicity.append(len(group))\n            used[group] = True\n\n    # A large first neighborhood is a useful indication that the input is\n    # heavily clustered.  In that case the original scalar-query strategy\n    # avoids materializing one large neighbor list for every point.  For\n    # sparse data, one batched query removes the per-root cKDTree call while\n    # retaining the order-dependent filtering in the Python scan.\n    if n and len(group) > 64:\n        for i in range(1, n):\n            if used[i]:\n                continue\n            group = tree.query_ball_point(points[i], tol)\n            if len(group) == 1:\n                used[i] = True\n                p_unique.append(reduce(p[i:i + 1]) if is_mean else p[i])\n                p_multiplicity.append(1)\n                continue\n            group = [x for x in group if not used[x]]\n            p_unique.append(reduce(p[group]))\n            p_multiplicity.append(len(group))\n            used[group] = True\n    elif n:\n        remaining = np.flatnonzero(~used[1:]) + 1\n        if len(remaining):\n            groups = tree.query_ball_point(points[remaining], tol,\n                                           return_sorted=False)\n            for j, i in enumerate(remaining):\n                if used[i]:\n                    continue\n                group = groups[j]\n                if len(group) == 1:\n                    used[i] = True\n                    p_unique.append(reduce(p[i:i + 1]) if is_mean else p[i])\n                    p_multiplicity.append(1)\n                    continue\n                group = [x for x in group if not used[x]]\n                p_unique.append(reduce(p[group]))\n                p_multiplicity.append(len(group))\n                used[group] = True\n\n    return np.asarray(p_unique), np.asarray(p_multiplicity)\n",
+  "solution_sha256": "ed7c488bb72d553ff6dfb1499e1daa41ad00c977b214d1d26a5db336d43d1255",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on the default (tol=1e-3, rtype='min') docstring example",
+      "ok": true
+    },
+    {
+      "name": "matches on an rtype='avg' call",
+      "ok": true
+    },
+    {
+      "name": "handles empty input (dtype/shape match)",
+      "ok": true
+    },
+    {
+      "name": "reproduces order-dependent, non-transitive grouping",
+      "ok": true
+    },
+    {
+      "name": "invalid `rtype` raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "empty input",
+      "ok": true
+    },
+    {
+      "label": "single root",
+      "ok": true
+    },
+    {
+      "label": "two well-separated roots",
+      "ok": true
+    },
+    {
+      "label": "all-identical real (n=6)",
+      "ok": true
+    },
+    {
+      "label": "all-identical complex (n=4)",
+      "ok": true
+    },
+    {
+      "label": "docstring example, avg",
+      "ok": true
+    },
+    {
+      "label": "chain, a first: {a,b} then {c}",
+      "ok": true
+    },
+    {
+      "label": "chain, c first: {c,b} then {a}",
+      "ok": true
+    },
+    {
+      "label": "chain, b first: {a,b,c} all in one group",
+      "ok": true
+    },
+    {
+      "label": "rtype='max'",
+      "ok": true
+    },
+    {
+      "label": "rtype='maximum' alias",
+      "ok": true
+    },
+    {
+      "label": "rtype='min'",
+      "ok": true
+    },
+    {
+      "label": "rtype='minimum' alias",
+      "ok": true
+    },
+    {
+      "label": "rtype='avg'",
+      "ok": true
+    },
+    {
+      "label": "rtype='mean' alias",
+      "ok": true
+    },
+    {
+      "label": "invalid rtype raises",
+      "ok": true
+    },
+    {
+      "label": "complex, equal real differ imag, max",
+      "ok": true
+    },
+    {
+      "label": "complex, equal real differ imag, min",
+      "ok": true
+    },
+    {
+      "label": "complex, differing real part, max",
+      "ok": true
+    },
+    {
+      "label": "complex, mixed group, avg",
+      "ok": true
+    },
+    {
+      "label": "plain python list input",
+      "ok": true
+    },
+    {
+      "label": "tol=0, exact duplicates only",
+      "ok": true
+    },
+    {
+      "label": "negative real parts",
+      "ok": true
+    },
+    {
+      "label": "moderate mostly-unique mix (n=300)",
+      "ok": true
+    },
+    {
+      "label": "moderate heavily-clustered mix (n=300)",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "mostly-unique n=20000",
+      "kind": "mostly_unique",
+      "n": 20000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 11,
+      "t_original_ms_mean": 785.7383,
+      "t_original_ms_std": 2.2917,
+      "t_solution_ms_mean": 46.4865,
+      "t_solution_ms_std": 0.1843,
+      "speedup": 16.9025
+    },
+    {
+      "label": "mostly-unique n=80000",
+      "kind": "mostly_unique",
+      "n": 80000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 3,
+      "t_original_ms_mean": 3169.8016,
+      "t_original_ms_std": 4.5619,
+      "t_solution_ms_mean": 209.9438,
+      "t_solution_ms_std": 0.3625,
+      "speedup": 15.0983
+    },
+    {
+      "label": "mostly-unique n=200000",
+      "kind": "mostly_unique",
+      "n": 200000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 7959.8235,
+      "t_original_ms_std": 4.1549,
+      "t_solution_ms_mean": 562.7028,
+      "t_solution_ms_std": 0.6284,
+      "speedup": 14.1457
+    },
+    {
+      "label": "mostly-unique n=350000",
+      "kind": "mostly_unique",
+      "n": 350000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 13962.4817,
+      "t_original_ms_std": 8.3479,
+      "t_solution_ms_mean": 1027.4824,
+      "t_solution_ms_std": 2.9962,
+      "speedup": 13.589
+    },
+    {
+      "label": "heavily-clustered n=4000 (guard)",
+      "kind": "clustered",
+      "n": 4000,
+      "scored": false,
+      "reps_orig": 79,
+      "reps": 81,
+      "t_original_ms_mean": 6.2637,
+      "t_original_ms_std": 0.0055,
+      "t_solution_ms_mean": 6.2058,
+      "t_solution_ms_std": 0.001,
+      "speedup": 1.0093
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167089",
+    "array_job_id": "2167017",
+    "array_task_id": "33",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 148,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

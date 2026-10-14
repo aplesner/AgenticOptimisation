@@ -1,0 +1,254 @@
+{
+  "run": "gpt-5-6-luna-openai__stft-forward",
+  "task": "stft-forward",
+  "timestamp": "2026-08-09T11:22:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 14.4931,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 11893,
+    "input_tokens": 108,
+    "cache_creation_input_tokens": 52230,
+    "cache_read_input_tokens": 1231813,
+    "total_cost_usd": 0.2599348,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 11893,
+    "reasoning_seconds": 209.2,
+    "tool_seconds": 247.0,
+    "reasoning_fraction": 0.459,
+    "reasoning_tokens": 4972,
+    "assistant_messages": 36,
+    "stop_reason": "completed",
+    "tool_calls": 42,
+    "wall_seconds": 458.3,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nfrom numpy.lib.stride_tricks import sliding_window_view\nfrom scipy import fft as fft_lib\n\n\ndef stft(win, hop, fs, x, *, fft_mode='onesided', mfft=None, phase_shift=0,\n         p0=None, p1=None, k_offset=0, padding='zeros'):\n    \"\"\"Compute a short-time Fourier transform in one batched FFT.\"\"\"\n    m = len(win)\n    mid = m // 2\n    if mfft is None:\n        mfft = m\n    if mfft < m:\n        raise ValueError(\"Attribute mfft needs to be at least the window length\")\n\n    # These are the constructor checks relevant to the supported modes.\n    if fft_mode not in ('onesided', 'twosided', 'centered'):\n        raise ValueError(\"invalid fft_mode\")\n    if fft_mode == 'onesided' and np.iscomplexobj(win):\n        raise ValueError(\"One-sided spectra are not allowed for complex windows\")\n    if phase_shift is not None and not (-mfft < phase_shift < mfft):\n        raise ValueError(\"phase_shift is outside the allowed range\")\n\n    n = x.shape[-1]\n    if fft_mode == 'onesided' and np.iscomplexobj(x):\n        raise ValueError(\"Complex-valued x not allowed for onesided FFT\")\n    min_n = m - mid\n    if not (n >= min_n):\n        raise ValueError(f\"Parameter n must be >= ceil(m_num/2) = {min_n}!\")\n\n    # Determine the first and last slice using the window support rules.\n    w2 = win.real ** 2 + win.imag ** 2\n    n0 = -mid\n    p_min = None\n    for p_, n_ in enumerate(range(n0, n0 - m - 1, -hop)):\n        n_next = n_ - hop\n        if n_next + m <= 0 or np.all(w2[n_next:] == 0):\n            p_min = -p_\n            break\n\n    q1 = n // hop\n    k1 = q1 * hop - mid\n    p_max = None\n    for q_, k_ in enumerate(range(k1, n + m, hop), start=q1):\n        n_next = k_ + hop\n        if n_next >= n or np.all(w2[:n - n_next] == 0):\n            p_max = q_ + 1\n            break\n\n    p0_ = p_min if p0 is None else p0\n    p1_ = p_max if p1 is None else p1\n    if not (p_min <= p0_ < p1_ <= p_max):\n        raise ValueError(\"Invalid slice range\")\n    if padding not in ('zeros', 'edge', 'even', 'odd'):\n        raise ValueError(\"invalid padding\")\n\n    nseg = p1_ - p0_\n    n1 = nseg * hop\n    k0 = p0_ * hop - mid + k_offset\n    k1 = k0 + n1 + m\n    i0, i1 = max(k0, 0), min(k1, n)\n    pad_width = (-min(k0, 0), max(k1 - n, 0))\n    cropped = x[i0:i1]\n    if padding == 'zeros':\n        x1 = np.pad(cropped, (pad_width[0], pad_width[1]),\n                    mode='constant', constant_values=(0, 0))\n    elif padding == 'edge':\n        x1 = np.pad(cropped, (pad_width[0], pad_width[1]), mode='edge')\n    else:\n        x1 = np.pad(cropped, (pad_width[0], pad_width[1]),\n                    mode='reflect', reflect_type=padding)\n\n    frames = sliding_window_view(x1, m)[::hop][:nseg]\n    frames = frames * np.conj(win)\n    if phase_shift is not None:\n        if mfft > m:\n            frames = np.pad(frames, ((0, 0), (0, mfft - m)),\n                            mode='constant', constant_values=(0, 0))\n        p_s = (phase_shift + mid) % m\n        frames = np.roll(frames, -p_s, axis=-1)\n\n    if fft_mode == 'onesided':\n        out = fft_lib.rfft(frames, n=mfft, axis=-1)\n    else:\n        out = fft_lib.fft(frames, n=mfft, axis=-1)\n        if fft_mode == 'centered':\n            out = fft_lib.fftshift(out, axes=-1)\n    return np.asarray(out.T, dtype=np.complex128)\n",
+  "solution_sha256": "2800f611eb21d8c450a9e709e8d552a9bf3aa4cc502672e6907c9e4942e8be3c",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches reference on a basic default-kwargs call",
+      "ok": true
+    },
+    {
+      "name": "default padding argument behaves as padding='zeros'",
+      "ok": true
+    },
+    {
+      "name": "x shorter than ceil(m_num/2) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "complex x with fft_mode='onesided' raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "STFT output round-trips through the pinned ISTFT",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small hann, default kwargs",
+      "ok": true
+    },
+    {
+      "label": "complex window + complex x, twosided",
+      "ok": true
+    },
+    {
+      "label": "centered fft_mode, real x",
+      "ok": true
+    },
+    {
+      "label": "nonzero phase_shift",
+      "ok": true
+    },
+    {
+      "label": "oversampled mfft > m_num",
+      "ok": true
+    },
+    {
+      "label": "padding='edge'",
+      "ok": true
+    },
+    {
+      "label": "padding='even'",
+      "ok": true
+    },
+    {
+      "label": "padding='odd'",
+      "ok": true
+    },
+    {
+      "label": "nonzero k_offset",
+      "ok": true
+    },
+    {
+      "label": "minimal-length x",
+      "ok": true
+    },
+    {
+      "label": "larger synthetic safety net, n=5000",
+      "ok": true
+    },
+    {
+      "label": "twosided, complex x, complex window, phase_shift",
+      "ok": true
+    },
+    {
+      "label": "STFT -> ISTFT round trip (onesided)",
+      "ok": true
+    },
+    {
+      "label": "STFT -> ISTFT round trip (twosided, complex x)",
+      "ok": true
+    },
+    {
+      "label": "explicit p0/p1 slice subset",
+      "ok": true
+    },
+    {
+      "label": "x too short raises",
+      "ok": true
+    },
+    {
+      "label": "complex x + onesided raises",
+      "ok": true
+    },
+    {
+      "label": "invalid padding raises",
+      "ok": true
+    },
+    {
+      "label": "mfft < m_num raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=256 hop=64 n=2.2M",
+      "m": 256,
+      "hop": 64,
+      "n": 2200000,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2086.1885,
+      "t_original_ms_std": 11.3143,
+      "t_solution_ms_mean": 116.9773,
+      "t_solution_ms_std": 0.0679,
+      "speedup": 17.8341
+    },
+    {
+      "label": "m=512 hop=128 n=6M",
+      "m": 512,
+      "hop": 128,
+      "n": 6000000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3057.3812,
+      "t_original_ms_std": 1.6592,
+      "t_solution_ms_mean": 299.6319,
+      "t_solution_ms_std": 0.5341,
+      "speedup": 10.2038
+    },
+    {
+      "label": "m=256 hop=64 n=4.5M",
+      "m": 256,
+      "hop": 64,
+      "n": 4500000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4264.5644,
+      "t_original_ms_std": 3.9148,
+      "t_solution_ms_mean": 242.3497,
+      "t_solution_ms_std": 1.4107,
+      "speedup": 17.5967
+    },
+    {
+      "label": "m=512 hop=64 n=4M",
+      "m": 512,
+      "hop": 64,
+      "n": 4000000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4061.2798,
+      "t_original_ms_std": 7.2408,
+      "t_solution_ms_mean": 377.4508,
+      "t_solution_ms_std": 0.1701,
+      "speedup": 10.7598
+    },
+    {
+      "label": "m=256 hop=32 n=6M",
+      "m": 256,
+      "hop": 32,
+      "n": 6000000,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 11412.9769,
+      "t_original_ms_std": 17.7386,
+      "t_solution_ms_mean": 614.9605,
+      "t_solution_ms_std": 0.0587,
+      "speedup": 18.5589
+    },
+    {
+      "label": "fft-dominated-guard m=65536 hop=32768 n=20M",
+      "m": 65536,
+      "hop": 32768,
+      "n": 20000000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 797.5521,
+      "t_original_ms_std": 0.3126,
+      "t_solution_ms_mean": 725.6295,
+      "t_solution_ms_std": 0.2141,
+      "speedup": 1.0991
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167074",
+    "array_job_id": "2167017",
+    "array_task_id": "29",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 153,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

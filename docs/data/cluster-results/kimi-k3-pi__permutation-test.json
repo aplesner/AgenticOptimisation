@@ -1,0 +1,213 @@
+{
+  "run": "kimi-k3-pi__permutation-test",
+  "task": "permutation-test",
+  "timestamp": "2026-08-09T18:06:59+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 4.8813,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19407,
+    "input_tokens": 68033,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 422400,
+    "total_cost_usd": 0.621924,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19407,
+    "reasoning_seconds": 453.9,
+    "tool_seconds": 111.2,
+    "reasoning_fraction": 0.803,
+    "reasoning_tokens": 13414,
+    "assistant_messages": 22,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 23,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of scipy.stats.permutation_test for the restricted\ncase of `permutation_type='independent'` with two 1-D samples, a vectorized\nstatistic, a finite (non-exact) `n_resamples`, and a `numpy.random.Generator`\nas `rng`.\n\nBit-exact with the pinned SciPy implementation (`_calculate_null_both`) for\nthe same (data, statistic, n_resamples, rng): `rng.permuted` on a tiled copy\nof the pooled data consumes the identical RNG stream as the pinned code's\nloop of `rng.permutation(n_obs)` calls, so the permutation sequence \u2014 and\ntherefore the null distribution \u2014 is identical.\n\"\"\"\n\nimport numpy as np\n\n__all__ = [\"permutation_test\", \"PermutationTestResult\"]\n\n\nclass PermutationTestResult:\n    \"\"\"Mirror of scipy.stats.PermutationTestResult (attribute access only).\"\"\"\n\n    __slots__ = (\"statistic\", \"pvalue\", \"null_distribution\")\n\n    def __init__(self, statistic, pvalue, null_distribution):\n        self.statistic = statistic\n        self.pvalue = pvalue\n        self.null_distribution = null_distribution\n\n    def __repr__(self):\n        return (f\"PermutationTestResult(statistic={self.statistic}, \"\n                f\"pvalue={self.pvalue}, \"\n                f\"null_distribution={self.null_distribution})\")\n\n\ndef permutation_test(data, statistic, *, n_resamples=9999,\n                     alternative='two-sided', rng=None):\n    x, y = data\n    x = np.asarray(x)\n    y = np.asarray(y)\n    n_x = x.shape[-1]\n    n_y = y.shape[-1]\n    n_obs = n_x + n_y\n    n_resamples = int(n_resamples)\n\n    observed = statistic(x, y, axis=-1)\n\n    # Pooled data; each row of `data_batch` starts as a copy of the pooled\n    # sample and is then shuffled independently (Fisher-Yates) by\n    # `Generator.permuted`, which consumes exactly the same RNG stream as\n    # `n_resamples` successive calls of `rng.permutation(n_obs)` applied to\n    # the pooled data.\n    pooled = np.concatenate((x, y), axis=-1)\n    data_batch = np.tile(pooled, (n_resamples, 1))\n    if hasattr(rng, 'permuted'):\n        rng.permuted(data_batch, axis=1, out=data_batch)\n    else:  # pragma: no cover - rng is always a Generator in scope\n        for row in data_batch:\n            rng.shuffle(row)\n\n    xb = data_batch[:, :n_x]\n    yb = data_batch[:, n_x:]\n    null_distribution = np.asarray(statistic(xb, yb, axis=-1))\n\n    # float dtype used for the p-value (mirrors xp_result_type(...,\n    # force_floating=True))\n    float_dtype = np.result_type(x.dtype, y.dtype)\n    if not np.issubdtype(float_dtype, np.floating):\n        float_dtype = np.float64\n\n    # Randomized (non-exact) test: adjustment of 1 in numerator/denominator.\n    adjustment = 1\n\n    obs_arr = np.asarray(observed)\n    if np.issubdtype(obs_arr.dtype, np.floating):\n        eps = np.finfo(obs_arr.dtype).eps * 100\n    else:\n        eps = 0\n    gamma = np.abs(eps * observed)\n\n    def less(null_distribution, observed):\n        cmps = null_distribution <= observed + gamma\n        count = np.count_nonzero(cmps, axis=0) + adjustment\n        return np.asarray(count, dtype=float_dtype) / (n_resamples + adjustment)\n\n    def greater(null_distribution, observed):\n        cmps = null_distribution >= observed - gamma\n        count = np.count_nonzero(cmps, axis=0) + adjustment\n        return np.asarray(count, dtype=float_dtype) / (n_resamples + adjustment)\n\n    alternative = alternative.lower()\n    if alternative == 'less':\n        pvalues = less(null_distribution, observed)\n    elif alternative == 'greater':\n        pvalues = greater(null_distribution, observed)\n    else:  # 'two-sided'\n        pvalues = np.minimum(less(null_distribution, observed),\n                             greater(null_distribution, observed)) * 2\n\n    if np.isnan(obs_arr).any():\n        pvalues = np.asarray(pvalues)\n        pvalues[...] = np.nan\n    pvalues = np.clip(pvalues, 0., 1.)\n\n    return PermutationTestResult(observed, pvalues, null_distribution)\n",
+  "solution_sha256": "4899448f4dfbbc47b34a2770261223421ded45da352bad84922b566cff6f8fe7",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.stats.permutation_test",
+      "_calculate_null_both"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned null_distribution/statistic/pvalue on a basic case",
+      "ok": true
+    },
+    {
+      "name": "does not mutate its inputs",
+      "ok": true
+    },
+    {
+      "name": "deterministic given identically-seeded fresh Generators",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small m=6 n=7, mean-diff, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=n=10, mean-diff, less",
+      "ok": true
+    },
+    {
+      "label": "m=12 n=15, median-diff, greater",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=18, var-ratio, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=30 n=25, mean-diff, two-sided, different seed",
+      "ok": true
+    },
+    {
+      "label": "m=n=15, mean-diff, n_resamples=1 (edge case)",
+      "ok": true
+    },
+    {
+      "label": "highly unequal m=8 n=40, median-diff, less",
+      "ok": true
+    },
+    {
+      "label": "discrete tie-heavy data, mean-diff, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=n=50, mean-diff, larger n_resamples=8000",
+      "ok": true
+    },
+    {
+      "label": "tiny m=5 n=6, var-ratio, two-sided",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=n=30, n_resamples=50000",
+      "nx": 30,
+      "ny": 30,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 12,
+      "reps_orig": 2,
+      "t_original_ms_mean": 353.1269,
+      "t_original_ms_std": 3.0741,
+      "t_solution_ms_mean": 37.3557,
+      "t_solution_ms_std": 0.0467,
+      "speedup": 9.4531
+    },
+    {
+      "label": "m=n=50, n_resamples=50000",
+      "nx": 50,
+      "ny": 50,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 7,
+      "reps_orig": 2,
+      "t_original_ms_mean": 396.0583,
+      "t_original_ms_std": 1.7226,
+      "t_solution_ms_mean": 74.8656,
+      "t_solution_ms_std": 0.227,
+      "speedup": 5.2903
+    },
+    {
+      "label": "m=n=50, n_resamples=100000",
+      "nx": 50,
+      "ny": 50,
+      "n_resamples": 100000,
+      "scored": true,
+      "reps": 4,
+      "reps_orig": 1,
+      "t_original_ms_mean": 797.2712,
+      "t_original_ms_std": 6.8214,
+      "t_solution_ms_mean": 151.2721,
+      "t_solution_ms_std": 0.0384,
+      "speedup": 5.2704
+    },
+    {
+      "label": "m=n=100, n_resamples=50000",
+      "nx": 100,
+      "ny": 100,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 4,
+      "reps_orig": 1,
+      "t_original_ms_mean": 523.2359,
+      "t_original_ms_std": 6.7806,
+      "t_solution_ms_mean": 161.3133,
+      "t_solution_ms_std": 0.103,
+      "speedup": 3.2436
+    },
+    {
+      "label": "m=n=100, n_resamples=100000",
+      "nx": 100,
+      "ny": 100,
+      "n_resamples": 100000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1052.4568,
+      "t_original_ms_std": 20.4167,
+      "t_solution_ms_mean": 324.6618,
+      "t_solution_ms_std": 0.2155,
+      "speedup": 3.2417
+    },
+    {
+      "label": "large-sample-few-resamples-guard (m=n=1500, n_resamples=2000)",
+      "nx": 1500,
+      "ny": 1500,
+      "n_resamples": 2000,
+      "scored": false,
+      "reps": 6,
+      "reps_orig": 4,
+      "t_original_ms_mean": 131.7327,
+      "t_original_ms_std": 0.0933,
+      "t_solution_ms_mean": 92.7835,
+      "t_solution_ms_std": 0.0102,
+      "speedup": 1.4198
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167370",
+    "array_job_id": "2167340",
+    "array_task_id": "17",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 36,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

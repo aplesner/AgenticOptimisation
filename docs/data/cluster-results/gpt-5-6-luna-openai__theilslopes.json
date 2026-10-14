@@ -1,0 +1,260 @@
+{
+  "run": "gpt-5-6-luna-openai__theilslopes",
+  "task": "theilslopes",
+  "timestamp": "2026-08-09T11:31:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 7.9033,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 21003,
+    "input_tokens": 135,
+    "cache_creation_input_tokens": 52963,
+    "cache_read_input_tokens": 1557075,
+    "total_cost_usd": 0.34806425000000013,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 21003,
+    "reasoning_seconds": 310.7,
+    "tool_seconds": 288.5,
+    "reasoning_fraction": 0.519,
+    "reasoning_tokens": 11719,
+    "assistant_messages": 45,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 46,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\nfrom scipy import special, stats\n\n\ndef theilslopes(y, x=None, alpha=0.95, method='separate'):\n    y = np.asarray(y)\n    if x is None:\n        x = np.arange(y.size, dtype=y.dtype if np.issubdtype(y.dtype, np.inexact)\n                      else float)\n    else:\n        x = np.asarray(x)\n    dtype = np.result_type(y, x)\n    if not np.issubdtype(dtype, np.inexact):\n        dtype = np.dtype(float)\n    y = np.asarray(y, dtype=dtype)\n    x = np.asarray(x, dtype=dtype)\n    n = y.size\n    if n < 2:\n        nan = np.nan\n        return nan, nan, nan, nan\n    if method not in ('separate', 'joint'):\n        raise ValueError(\"method must be either 'joint' or 'separate'. \"\n                         f\"'{method}' is invalid.\")\n    if np.all(x == x[0]):\n        nan = np.nan\n        return nan, nan, nan, nan\n\n    # Generate only the strict upper triangle.  For larger samples, row\n    # blocks avoid the two O(n^2) integer index arrays used by triu_indices.\n    m = n * (n - 1) // 2\n    slopes = np.empty(m, dtype=dtype)\n    if n <= 1000:\n        i, j = np.triu_indices(n, 1)\n        dx = x[i] - x[j]\n        dy = y[i] - y[j]\n        np.divide(dy, dx, out=slopes, where=dx != 0)\n        slopes[dx == 0] = np.nan\n        del i, j, dx, dy\n    else:\n        pos = 0\n        block = max(1, 1000000 // n)\n        for start in range(0, n - 1, block):\n            stop = min(n - 1, start + block)\n            rows = np.arange(start, stop)\n            cols = np.arange(start + 1, n)\n            mask = cols[None, :] > rows[:, None]\n            dx = x[rows, None] - x[None, cols]\n            dy = y[rows, None] - y[None, cols]\n            dx = dx[mask]\n            dy = dy[mask]\n            nz = dx != 0\n            count = int(np.count_nonzero(nz))\n            slopes[pos:pos + count] = dy[nz] / dx[nz]\n            pos += count\n        slopes = slopes[:pos]\n        del rows, cols, mask, dx, dy, nz\n\n    if alpha > 0.5:\n        alpha = 1. - alpha\n    z = float(special.ndtri(alpha / 2.))\n    _, nx = np.unique(x, return_counts=True)\n    _, ny = np.unique(y, return_counts=True)\n    finite = np.isfinite(slopes)\n    nt = int(np.count_nonzero(finite))\n    sigsq = (n * (n - 1) * (2 * n + 5)\n             - np.sum(nx * (nx - 1) * (2 * nx + 5))\n             - np.sum(ny * (ny - 1) * (2 * ny + 5))) / 18.\n\n    sigma = np.sqrt(max(sigsq, 0.))\n    ru = min(int(np.round((nt - z * sigma) / 2.)), nt - 1)\n    rl = max(int(np.round((nt + z * sigma) / 2.)) - 1, 0)\n    # Undefined slopes are NaN.  With ordinary finite input, they are the\n    # only non-finite values and can be omitted without copying the usual\n    # no-ties case.  Fall back to scipy's quantile for infinities because it\n    # deliberately retains them while omitting only NaNs.\n    non_nan = ~np.isnan(slopes)\n    valid = slopes if np.all(non_nan) else slopes[non_nan]\n    has_infinity = np.any(non_nan & ~finite)\n    k0 = (nt - 1) // 2\n    k1 = nt // 2\n    if valid.size == 0:\n        slope = np.nan\n    elif has_infinity:\n        slope = stats.quantile(valid, 0.5)\n    else:\n        kth = (k0, k1) if sigsq < 0 else (k0, k1, rl, ru)\n        valid.partition(kth)\n        # scipy.stats.quantile uses linear interpolation as\n        # lo + g*(hi-lo), including g=0 for an odd-sized sample.\n        gap = valid[k1] - valid[k0]\n        slope = valid[k0] + (0.5 if k0 != k1 else 0.) * gap\n\n    if sigsq < 0:\n        low_slope = high_slope = np.nan\n    elif has_infinity:\n        ordered = np.sort(slopes)\n        low_slope, high_slope = ordered[rl], ordered[ru]\n    elif valid.size:\n        low_slope, high_slope = valid[rl], valid[ru]\n    else:\n        low_slope = high_slope = np.nan\n\n    if method == 'joint':\n        intercept = np.median(y - slope * x)\n    else:\n        intercept = np.median(y) - slope * np.median(x)\n    return slope, intercept, low_slope, high_slope\n",
+  "solution_sha256": "2f15246650d9e4acd4a00ca8427e18b4a81f52d9e2a4bc7c2ea4cf6c64ad7eb2",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a basic n=20 call",
+      "ok": true
+    },
+    {
+      "name": "accepts x=None (defaults to arange)",
+      "ok": true
+    },
+    {
+      "name": "respects method='joint'",
+      "ok": true
+    },
+    {
+      "name": "n=1 returns the pinned code's all-NaN short-circuit result",
+      "ok": true
+    },
+    {
+      "name": "invalid `method` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "all-equal x returns the pinned code's all-NaN result",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=2 minimal",
+      "ok": true
+    },
+    {
+      "label": "n=2 minimal, reversed x",
+      "ok": true
+    },
+    {
+      "label": "n=2 degenerate (equal x)",
+      "ok": true
+    },
+    {
+      "label": "n=3 no ties",
+      "ok": true
+    },
+    {
+      "label": "x=None default (arange)",
+      "ok": true
+    },
+    {
+      "label": "ties in x",
+      "ok": true
+    },
+    {
+      "label": "ties in y",
+      "ok": true
+    },
+    {
+      "label": "ties in both x and y",
+      "ok": true
+    },
+    {
+      "label": "degenerate all-equal x (n=15)",
+      "ok": true
+    },
+    {
+      "label": "degenerate all-equal y (n=15)",
+      "ok": true
+    },
+    {
+      "label": "alpha=0.90, method='joint'",
+      "ok": true
+    },
+    {
+      "label": "alpha=0.5 exact boundary, ties in x",
+      "ok": true
+    },
+    {
+      "label": "method='joint' with ties in y",
+      "ok": true
+    },
+    {
+      "label": "unsorted (permuted) x, n=50",
+      "ok": true
+    },
+    {
+      "label": "heavy ties: only 4 distinct x values, n=60",
+      "ok": true
+    },
+    {
+      "label": "perfect positive correlation",
+      "ok": true
+    },
+    {
+      "label": "perfect negative correlation",
+      "ok": true
+    },
+    {
+      "label": "moderate n=200 with ties",
+      "ok": true
+    },
+    {
+      "label": "n=1 returns all-NaN (too-small short-circuit)",
+      "ok": true
+    },
+    {
+      "label": "n=0 returns all-NaN (too-small short-circuit)",
+      "ok": true
+    },
+    {
+      "label": "invalid method raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=2200",
+      "n": 2200,
+      "scored": true,
+      "reps": 7,
+      "reps_orig": 1,
+      "t_original_ms_mean": 541.4086,
+      "t_original_ms_std": 0.6623,
+      "t_solution_ms_mean": 81.6051,
+      "t_solution_ms_std": 0.3467,
+      "speedup": 6.6345,
+      "note": "alpha=0.95, method='separate' (default)"
+    },
+    {
+      "label": "n=2700",
+      "n": 2700,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 1,
+      "t_original_ms_mean": 832.4278,
+      "t_original_ms_std": 1.2831,
+      "t_solution_ms_mean": 113.2543,
+      "t_solution_ms_std": 0.2222,
+      "speedup": 7.3501,
+      "note": "alpha=0.95, method='separate' (default)"
+    },
+    {
+      "label": "n=3200",
+      "n": 3200,
+      "scored": true,
+      "reps": 4,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1198.5816,
+      "t_original_ms_std": 1.9897,
+      "t_solution_ms_mean": 146.0699,
+      "t_solution_ms_std": 1.0283,
+      "speedup": 8.2055,
+      "note": "alpha=0.95, method='separate' (default)"
+    },
+    {
+      "label": "n=3700",
+      "n": 3700,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1633.033,
+      "t_original_ms_std": 0.5952,
+      "t_solution_ms_mean": 180.4797,
+      "t_solution_ms_std": 0.0999,
+      "speedup": 9.0483,
+      "note": "alpha=0.95, method='separate' (default)"
+    },
+    {
+      "label": "n=4200",
+      "n": 4200,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2139.5514,
+      "t_original_ms_std": 1.297,
+      "t_solution_ms_mean": 251.2137,
+      "t_solution_ms_std": 0.1248,
+      "speedup": 8.5169,
+      "note": "alpha=0.95, method='separate' (default)"
+    },
+    {
+      "label": "small-n-guard (n=40)",
+      "n": 40,
+      "scored": false,
+      "reps": 1000,
+      "reps_orig": 179,
+      "t_original_ms_mean": 2.7801,
+      "t_original_ms_std": 0.0027,
+      "t_solution_ms_mean": 0.3916,
+      "t_solution_ms_std": 0.0001,
+      "speedup": 7.0999,
+      "note": "alpha=0.95, method='separate' (default)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167078",
+    "array_job_id": "2167017",
+    "array_task_id": "32",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 47,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

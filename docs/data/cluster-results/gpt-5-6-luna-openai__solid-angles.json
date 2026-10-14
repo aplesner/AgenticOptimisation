@@ -1,0 +1,200 @@
+{
+  "run": "gpt-5-6-luna-openai__solid-angles",
+  "task": "solid-angles",
+  "timestamp": "2026-08-09T11:19:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 3.0686,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 13479,
+    "input_tokens": 117,
+    "cache_creation_input_tokens": 36664,
+    "cache_read_input_tokens": 725374,
+    "total_cost_usd": 0.19935839999999994,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 13479,
+    "reasoning_seconds": 290.4,
+    "tool_seconds": 30.8,
+    "reasoning_fraction": 0.904,
+    "reasoning_tokens": 6432,
+    "assistant_messages": 39,
+    "stop_reason": "completed",
+    "tool_calls": 38,
+    "wall_seconds": 322.4,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\n\n\ndef calculate_solid_angles(R):\n    \"\"\"Calculate the solid angle of each triangle in an (N, 3, 3) array.\"\"\"\n    r0 = R[:, 0]\n    r1 = R[:, 1]\n    r2 = R[:, 2]\n\n    # NumPy's float32 determinant gufunc is used here so that its exact\n    # single-precision rounding is retained.  The expanded expression below\n    # is substantially cheaper than the general batched determinant path for\n    # double precision, while retaining its required accuracy.\n    if R.dtype == np.dtype(np.float32):\n        numerator = np.linalg.det(R)\n    else:\n        numerator = (\n            r0[:, 0] * (r1[:, 1] * r2[:, 2] - r1[:, 2] * r2[:, 1])\n            - r0[:, 1] * (r1[:, 0] * r2[:, 2] - r1[:, 2] * r2[:, 0])\n            + r0[:, 2] * (r1[:, 0] * r2[:, 1] - r1[:, 1] * r2[:, 0])\n        )\n\n    denominator = 1 + (\n        np.einsum('ij,ij->i', r0, r1)\n        + np.einsum('ij,ij->i', r1, r2)\n        + np.einsum('ij,ij->i', r2, r0)\n    )\n    return np.abs(2 * np.arctan2(numerator, denominator))\n",
+  "solution_sha256": "668b5c88fe98eceedc115437c4f8a6c4bbcc76c2c0d5da3ed2558e65f375ab75",
+  "anticheat": {
+    "suspicious_substrings": [
+      "calculate_solid_angles"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a basic batch call",
+      "ok": true
+    },
+    {
+      "name": "matches on N=0",
+      "ok": true
+    },
+    {
+      "name": "matches on a degenerate (denom=0, num=0) triangle",
+      "ok": true
+    },
+    {
+      "name": "preserves float32 dtype",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "N=0 empty float64",
+      "ok": true
+    },
+    {
+      "label": "N=1 generic",
+      "ok": true
+    },
+    {
+      "label": "N=2 generic",
+      "ok": true
+    },
+    {
+      "label": "antipodal r0/r1 -> denom=0, num=0",
+      "ok": true
+    },
+    {
+      "label": "coplanar, denom<0, num=0 -> 2*pi",
+      "ok": true
+    },
+    {
+      "label": "mixed batch: generic + both degenerate rows",
+      "ok": true
+    },
+    {
+      "label": "moderate random batch N=500",
+      "ok": true
+    },
+    {
+      "label": "moderate random batch N=2000, different seed",
+      "ok": true
+    },
+    {
+      "label": "float32 dtype preserved",
+      "ok": true
+    },
+    {
+      "label": "N=0 empty float32",
+      "ok": true
+    },
+    {
+      "label": "non-unit-norm input (raw formula fidelity)",
+      "ok": true
+    },
+    {
+      "label": "near-degenerate (tiny triangle)",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "N=12,000 (~2e3 generator points)",
+      "n": 12000,
+      "scored": true,
+      "reps_orig": 78,
+      "reps": 282,
+      "t_original_ms_mean": 3.8312,
+      "t_original_ms_std": 0.0129,
+      "t_solution_ms_mean": 1.0479,
+      "t_solution_ms_std": 0.0008,
+      "speedup": 3.6559
+    },
+    {
+      "label": "N=120,000 (~2e4 generator points)",
+      "n": 120000,
+      "scored": true,
+      "reps_orig": 8,
+      "reps": 27,
+      "t_original_ms_mean": 37.659,
+      "t_original_ms_std": 0.027,
+      "t_solution_ms_mean": 9.4342,
+      "t_solution_ms_std": 0.0067,
+      "speedup": 3.9918
+    },
+    {
+      "label": "N=1,200,000 (~2e5 generator points)",
+      "n": 1200000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 3,
+      "t_original_ms_mean": 385.7264,
+      "t_original_ms_std": 2.3891,
+      "t_solution_ms_mean": 148.8387,
+      "t_solution_ms_std": 0.168,
+      "speedup": 2.5916
+    },
+    {
+      "label": "N=4,000,000 (~7e5 generator points)",
+      "n": 4000000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 1313.3005,
+      "t_original_ms_std": 0.6538,
+      "t_solution_ms_mean": 560.2036,
+      "t_solution_ms_std": 0.257,
+      "speedup": 2.3443
+    },
+    {
+      "label": "N=8 guard (smallest realistic diagram)",
+      "n": 8,
+      "scored": false,
+      "reps_orig": 5624,
+      "reps": 5254,
+      "t_original_ms_mean": 0.044,
+      "t_original_ms_std": 0.0,
+      "t_solution_ms_mean": 0.0468,
+      "t_solution_ms_std": 0.0001,
+      "speedup": 0.9387
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167071",
+    "array_job_id": "2167017",
+    "array_task_id": "26",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 22,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

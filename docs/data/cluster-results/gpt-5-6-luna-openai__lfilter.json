@@ -1,0 +1,309 @@
+{
+  "run": "gpt-5-6-luna-openai__lfilter",
+  "task": "lfilter",
+  "timestamp": "2026-08-09T10:59:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 3.0451,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 27599,
+    "input_tokens": 150,
+    "cache_creation_input_tokens": 103231,
+    "cache_read_input_tokens": 3795180,
+    "total_cost_usd": 0.6743007499999999,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 27599,
+    "reasoning_seconds": 369.8,
+    "tool_seconds": 219.2,
+    "reasoning_fraction": 0.628,
+    "reasoning_tokens": 11075,
+    "assistant_messages": 50,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 50,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\nfrom scipy import fft as _sp_fft\nfrom scipy.signal import _sigtools\n\n\ndef lfilter(b, a, x, axis=-1, zi=None):\n    \"\"\"Filter an array with a digital IIR or FIR filter.\n\n    This follows the pinned SciPy implementation's validation and casting\n    rules.  For FIR filters the same compiled direct-form kernel used for\n    IIR filters processes all slices in one call, avoiding a Python loop over\n    slices.\n    \"\"\"\n    b = np.atleast_1d(b)\n    a = np.atleast_1d(a)\n    x = np.asarray(x)\n    if zi is not None:\n        zi = np.asarray(zi)\n\n    if not (b.ndim == 1 and b.size > 0):\n        raise ValueError(\n            f\"Parameter b is not a non-empty 1d array, since {b.shape=}!\"\n        )\n    if not (a.ndim == 1 and a.size > 0):\n        raise ValueError(\n            f\"Parameter a is not a non-empty 1d array, since {a.shape=}!\"\n        )\n\n    if len(a) == 1:\n        # Keep the pinned FIR path's validation and its singleton-dimension\n        # zi broadcasting.  _linear_filter itself does not broadcast zi.\n        if x.ndim == 0:\n            raise ValueError(\"x must be at least 1-D\")\n\n        inputs = [np.asarray(b), np.asarray(a), x]\n        if zi is not None:\n            if zi.ndim != x.ndim:\n                raise ValueError(\n                    \"Dimensions of parameters x and zi must match, but \"\n                    f\"{x.ndim=}, {zi.ndim=}!\"\n                )\n            expected_shape = list(x.shape)\n            expected_shape[axis] = b.shape[0] - 1\n            expected_shape = tuple(expected_shape)\n            if zi.shape != expected_shape:\n                strides = zi.ndim * [None]\n                if axis < 0:\n                    axis += zi.ndim\n                for k in range(zi.ndim):\n                    if zi.shape[k] == expected_shape[k]:\n                        strides[k] = zi.strides[k]\n                    elif k != axis and zi.shape[k] == 1:\n                        strides[k] = 0\n                    else:\n                        raise ValueError(\n                            \"Unexpected shape for parameter zi: expected \"\n                            f\"{expected_shape}, found {zi.shape}.\"\n                        )\n                zi = np.lib.stride_tricks.as_strided(\n                    zi, expected_shape, strides\n                )\n            inputs.append(zi)\n\n        dtype = np.result_type(*inputs)\n        if dtype.char not in \"fdgFDGO\":\n            raise NotImplementedError(\n                \"Parameter's dtypes produced result type \"\n                f\"'{dtype}', which is not supported!\"\n            )\n\n        b = np.array(b, dtype=dtype)\n        a = np.asarray(a, dtype=dtype)\n        b /= a[0]\n        x = np.asarray(x, dtype=dtype)\n\n        # Object arrays are accepted by the pinned FIR implementation, but\n        # are not accepted by the compiled numeric kernel.  Retain its\n        # original implementation for that one supported dtype.\n        if dtype.char == \"O\":\n            out_full = np.apply_along_axis(\n                lambda y: np.convolve(b, y), axis, x\n            )\n            ind = out_full.ndim * [slice(None)]\n            if zi is not None:\n                ind[axis] = slice(zi.shape[axis])\n                out_full[tuple(ind)] += zi\n            ind[axis] = slice(out_full.shape[axis] - len(b) + 1)\n            out = out_full[tuple(ind)]\n            if zi is None:\n                return out\n            ind[axis] = slice(out_full.shape[axis] - len(b) + 1, None)\n            return out, out_full[tuple(ind)]\n\n        # For small cases np.convolve's own inner loop is often quicker than\n        # setting up a batched transform.  In the multi-slice cases for which\n        # the pinned apply_along_axis loop is costly, batch the convolution\n        # along the last axis after moving the requested axis there.\n        numeric = dtype.char in \"fdFD\"\n        valid_axis = x.ndim > 0 and -x.ndim <= axis < x.ndim\n        use_batch = numeric and x.ndim > 1 and valid_axis\n        if use_batch:\n            ax = axis % x.ndim\n            n = x.shape[ax]\n            k = b.shape[0]\n            nslice = x.size // n if n else 0\n            # This also avoids changing the pinned empty-input error.\n            use_batch = n > 0 and nslice >= 16 and (\n                k >= 32 or (nslice >= 256 and k >= 2)\n            )\n\n        if use_batch:\n            xm = np.moveaxis(x, ax, -1)\n            xshape = xm.shape\n            flat = xm.reshape(-1, n)\n            full_len = n + k - 1\n\n            # FFT convolution is shared by all slices and is especially\n            # advantageous for long filters.  scipy.fft retains float32 /\n            # complex64 precision, as required by the input promotion above.\n            m = _sp_fft.next_fast_len(full_len)\n            if dtype.char in \"FD\":\n                spec_x = _sp_fft.fft(flat, m, axis=-1)\n                spec_b = _sp_fft.fft(b, m)\n                full = _sp_fft.ifft(spec_x * spec_b, axis=-1)[..., :full_len]\n            else:\n                spec_x = _sp_fft.rfft(flat, m, axis=-1)\n                spec_b = _sp_fft.rfft(b, m)\n                full = _sp_fft.irfft(\n                    spec_x * spec_b, n=m, axis=-1\n                )[..., :full_len]\n\n            if zi is not None:\n                zim = np.moveaxis(zi, ax, -1).reshape(-1, k - 1)\n                full[..., :k - 1] += zim\n\n            out = np.moveaxis(full[..., :n].reshape(xshape), -1, ax)\n            if zi is None:\n                return out\n            zf = np.moveaxis(full[..., n:].reshape(xshape[:-1] + (k - 1,)),\n                             -1, ax)\n            return out, zf\n\n        # Preserve the pinned direct-convolution behavior for small cases\n        # (and for unusual axes/dtypes where batching is not selected).\n        out_full = np.apply_along_axis(\n            lambda y: np.convolve(b, y), axis, x\n        )\n        ind = out_full.ndim * [slice(None)]\n        if zi is not None:\n            ind[axis] = slice(zi.shape[axis])\n            out_full[tuple(ind)] += zi\n        ind[axis] = slice(out_full.shape[axis] - len(b) + 1)\n        out = out_full[tuple(ind)]\n        if zi is None:\n            return out\n        ind[axis] = slice(out_full.shape[axis] - len(b) + 1, None)\n        return out, out_full[tuple(ind)]\n\n    # Do not route IIR calls through the FIR implementation: this is the\n    # pinned compiled path and preserves its dtype/error behavior.\n    if zi is None:\n        return _sigtools._linear_filter(b, a, x, axis)\n    out, zf = _sigtools._linear_filter(b, a, x, axis, zi)\n    return out, zf\n",
+  "solution_sha256": "2706c8c1f9427d232a9528ce18546f125a11d9f4a6a363035d735383dbd3788e",
+  "warnings": [],
+  "interface": [
+    {
+      "name": "does not delegate to installed target",
+      "ok": true
+    },
+    {
+      "name": "no obvious introspection bypass",
+      "ok": true
+    },
+    {
+      "name": "matches on a simple multi-slice FIR call",
+      "ok": true
+    },
+    {
+      "name": "matches on a simple multi-slice IIR call",
+      "ok": true
+    },
+    {
+      "name": "returns (y, zf) tuple when zi is given",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "fir-1d-basic",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-2d-axis-last",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-2d-axis0",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-3d-neg-axis",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-zi-2d",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-zi-axis0",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-complex-2d",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-complex-zi",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-single-tap",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-long-filter",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-float32-1d",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "fir-3d-axis-last",
+      "kind": "FIR",
+      "ok": true
+    },
+    {
+      "label": "iir-2d",
+      "kind": "IIR",
+      "ok": true
+    },
+    {
+      "label": "iir-2d-zi",
+      "kind": "IIR",
+      "ok": true
+    },
+    {
+      "label": "iir-1d",
+      "kind": "IIR",
+      "ok": true
+    },
+    {
+      "label": "iir-axis0",
+      "kind": "IIR",
+      "ok": true
+    },
+    {
+      "label": "iir-complex",
+      "kind": "IIR",
+      "ok": true
+    },
+    {
+      "label": "iir-float32",
+      "kind": "IIR",
+      "ok": true
+    },
+    {
+      "label": "invalid:b-2d",
+      "kind": "invalid",
+      "ok": true
+    },
+    {
+      "label": "invalid:b-empty",
+      "kind": "invalid",
+      "ok": true
+    },
+    {
+      "label": "invalid:a-empty",
+      "kind": "invalid",
+      "ok": true
+    },
+    {
+      "label": "invalid:x-0d",
+      "kind": "invalid",
+      "ok": true
+    },
+    {
+      "label": "invalid:zi-ndim-mismatch",
+      "kind": "invalid",
+      "ok": true
+    },
+    {
+      "label": "invalid:zi-shape-mismatch",
+      "kind": "invalid",
+      "ok": true
+    },
+    {
+      "label": "invalid:zi-shape-mismatch-iir",
+      "kind": "invalid",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "many-tiny-slices",
+      "kind": "FIR",
+      "nslices": 1500000,
+      "nsamp": 64,
+      "nb": 8,
+      "axis": -1,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 8882.9327,
+      "t_original_ms_std": 44.0715,
+      "t_solution_ms_mean": 1722.7386,
+      "t_solution_ms_std": 0.2357,
+      "speedup": 5.1563
+    },
+    {
+      "label": "medium-slices",
+      "kind": "FIR",
+      "nslices": 120000,
+      "nsamp": 256,
+      "nb": 31,
+      "axis": -1,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 1607.4846,
+      "t_original_ms_std": 8.7549,
+      "t_solution_ms_mean": 608.753,
+      "t_solution_ms_std": 0.1173,
+      "speedup": 2.6406
+    },
+    {
+      "label": "fewer-longer-slices",
+      "kind": "FIR",
+      "nslices": 20000,
+      "nsamp": 2000,
+      "nb": 127,
+      "axis": -1,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 1959.8257,
+      "t_original_ms_std": 1.0015,
+      "t_solution_ms_mean": 848.8006,
+      "t_solution_ms_std": 2.3984,
+      "speedup": 2.3089
+    },
+    {
+      "label": "long-filter",
+      "kind": "FIR",
+      "nslices": 8000,
+      "nsamp": 8000,
+      "nb": 255,
+      "axis": -1,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 4434.4945,
+      "t_original_ms_std": 0.9366,
+      "t_solution_ms_mean": 1474.5013,
+      "t_solution_ms_std": 6.8814,
+      "speedup": 3.0075
+    },
+    {
+      "label": "axis0-slices",
+      "kind": "FIR",
+      "nslices": 60000,
+      "nsamp": 128,
+      "nb": 8,
+      "axis": 0,
+      "scored": true,
+      "reps_orig": 2,
+      "reps": 4,
+      "t_original_ms_mean": 428.2113,
+      "t_original_ms_std": 1.2018,
+      "t_solution_ms_mean": 154.6211,
+      "t_solution_ms_std": 0.0702,
+      "speedup": 2.7694
+    },
+    {
+      "label": "iir-regression-guard",
+      "kind": "IIR",
+      "nslices": 5000,
+      "nsamp": 2000,
+      "nb": 15,
+      "axis": -1,
+      "scored": false,
+      "reps_orig": 3,
+      "reps": 3,
+      "t_original_ms_mean": 181.4515,
+      "t_original_ms_std": 1.234,
+      "t_solution_ms_mean": 180.8144,
+      "t_solution_ms_std": 0.0439,
+      "speedup": 1.0035
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167040",
+    "array_job_id": "2167017",
+    "array_task_id": "15",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 124,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

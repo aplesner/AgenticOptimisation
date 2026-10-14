@@ -1,0 +1,274 @@
+{
+  "run": "gpt-5-6-luna-openai__invhilbert",
+  "task": "invhilbert",
+  "timestamp": "2026-08-09T10:48:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 95.6151,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 9622,
+    "input_tokens": 87,
+    "cache_creation_input_tokens": 30183,
+    "cache_read_input_tokens": 539586,
+    "total_cost_usd": 0.14950635,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 9622,
+    "reasoning_seconds": 144.8,
+    "tool_seconds": 58.3,
+    "reasoning_fraction": 0.713,
+    "reasoning_tokens": 5141,
+    "assistant_messages": 29,
+    "stop_reason": "completed",
+    "tool_calls": 28,
+    "wall_seconds": 204.3,
+    "exit_code": 0
+  },
+  "solution_source": "import math\n\nimport numpy as np\nfrom scipy.special import comb\n\n\ndef invhilbert(n, exact=False):\n    if exact:\n        if n > 14:\n            dtype = object\n        else:\n            dtype = np.int64\n        invh = np.empty((n, n), dtype=dtype)\n        for i in range(n):\n            for j in range(i + 1):\n                s = i + j\n                invh[i, j] = ((-1) ** s * (s + 1) *\n                              math.comb(n + i, n - j - 1) *\n                              math.comb(n + j, n - i - 1) *\n                              math.comb(s, i) ** 2)\n                if i != j:\n                    invh[j, i] = invh[i, j]\n        return invh\n\n    invh = np.empty((n, n), dtype=np.float64)\n    if n <= 2:\n        for i in range(n):\n            for j in range(i + 1):\n                s = i + j\n                invh[i, j] = ((-1) ** s * (s + 1) *\n                              comb(n + i, n - j - 1, exact=False) *\n                              comb(n + j, n - i - 1, exact=False) *\n                              comb(s, i, exact=False) ** 2)\n                if i != j:\n                    invh[j, i] = invh[i, j]\n        return invh\n\n    # The formula is symmetric.  Evaluating only the lower triangle avoids\n    # three redundant array-sized binomial evaluations.\n    i, j = np.tril_indices(n)\n    s = i + j\n    values = ((1 - 2 * (s & 1)) * (s + 1) *\n              comb(n + i, n - j - 1, exact=False) *\n              comb(n + j, n - i - 1, exact=False) *\n              comb(s, i, exact=False) ** 2)\n    invh[i, j] = values\n    invh[j, i] = values\n    return invh\n",
+  "solution_sha256": "72a3a260b669ccc3465bf8d7d533452d522eb2a018b4b93037f4afa9ab6dbe3c",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: invhilbert(4)",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: invhilbert(4, exact=True)",
+      "ok": true
+    },
+    {
+      "name": "negative n raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (exact=True) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "int64<->object dtype boundary at n=14/15",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "n": 0,
+      "exact": true,
+      "label": "n=0 exact-int",
+      "ok": true
+    },
+    {
+      "n": 0,
+      "exact": false,
+      "label": "n=0 float",
+      "ok": true
+    },
+    {
+      "n": 1,
+      "exact": true,
+      "label": "n=1 exact-int",
+      "ok": true
+    },
+    {
+      "n": 1,
+      "exact": false,
+      "label": "n=1 float",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "exact": false,
+      "label": "n=2 float",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "exact": true,
+      "label": "n=2 exact-int",
+      "ok": true
+    },
+    {
+      "n": 4,
+      "exact": false,
+      "label": "n=4 float (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 4,
+      "exact": true,
+      "label": "n=4 exact-int (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 14,
+      "exact": true,
+      "label": "n=14 int64 boundary",
+      "ok": true
+    },
+    {
+      "n": 15,
+      "exact": true,
+      "label": "n=15 object boundary",
+      "ok": true
+    },
+    {
+      "n": 16,
+      "exact": false,
+      "label": "n=16 float (docstring example, has overflowing entries downstream)",
+      "ok": true
+    },
+    {
+      "n": 16,
+      "exact": true,
+      "label": "n=16 exact-int (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 20,
+      "exact": false,
+      "label": "n=20 float",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "exact": true,
+      "label": "n=34 exact-int (well past object boundary)",
+      "ok": true
+    },
+    {
+      "n": 60,
+      "exact": true,
+      "label": "n=60 exact-int, deep object dtype",
+      "ok": true
+    },
+    {
+      "n": 90,
+      "exact": false,
+      "label": "n=90 float",
+      "ok": true
+    },
+    {
+      "n": 120,
+      "exact": true,
+      "label": "n=120 exact-int, deep object dtype",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 350,
+      "exact": false,
+      "scored": true,
+      "reps": 24,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1946.0048,
+      "t_original_ms_std": 4.8227,
+      "t_solution_ms_mean": 20.2158,
+      "t_solution_ms_std": 0.0068,
+      "speedup": 96.2617,
+      "note": "scored: exact=False (default); wall-clock per invhilbert(n) call"
+    },
+    {
+      "n": 450,
+      "exact": false,
+      "scored": true,
+      "reps": 15,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3287.5983,
+      "t_original_ms_std": 5.4675,
+      "t_solution_ms_mean": 33.6056,
+      "t_solution_ms_std": 0.0164,
+      "speedup": 97.8288,
+      "note": "scored: exact=False (default); wall-clock per invhilbert(n) call"
+    },
+    {
+      "n": 550,
+      "exact": false,
+      "scored": true,
+      "reps": 10,
+      "reps_orig": 1,
+      "t_original_ms_mean": 5012.6646,
+      "t_original_ms_std": 9.2338,
+      "t_solution_ms_mean": 51.5999,
+      "t_solution_ms_std": 0.0217,
+      "speedup": 97.1449,
+      "note": "scored: exact=False (default); wall-clock per invhilbert(n) call"
+    },
+    {
+      "n": 650,
+      "exact": false,
+      "scored": true,
+      "reps": 7,
+      "reps_orig": 1,
+      "t_original_ms_mean": 6873.7332,
+      "t_original_ms_std": 13.7709,
+      "t_solution_ms_mean": 75.2363,
+      "t_solution_ms_std": 0.3052,
+      "speedup": 91.3619,
+      "note": "scored: exact=False (default); wall-clock per invhilbert(n) call"
+    },
+    {
+      "n": 220,
+      "exact": true,
+      "scored": false,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1245.6852,
+      "t_original_ms_std": 1.7665,
+      "t_solution_ms_mean": 381.9858,
+      "t_solution_ms_std": 0.7252,
+      "speedup": 3.2611,
+      "note": "unscored guard: exact=True -- comb() can't vectorize here, headroom is much smaller; checks the scored path didn't win by breaking this one"
+    },
+    {
+      "n": 3,
+      "exact": false,
+      "scored": false,
+      "reps": 3336,
+      "reps_orig": 2870,
+      "t_original_ms_mean": 0.1657,
+      "t_original_ms_std": 0.0002,
+      "t_solution_ms_mean": 0.118,
+      "t_solution_ms_std": 0.0001,
+      "speedup": 1.4035,
+      "note": "unscored guard: tiny n, exact=False -- fixed call overhead dominates, little/no speedup available"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167032",
+    "array_job_id": "2167017",
+    "array_task_id": "10",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 107,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

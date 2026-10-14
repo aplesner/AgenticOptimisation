@@ -1,0 +1,241 @@
+{
+  "run": "gpt-5-6-luna-openai__expm-multiply",
+  "task": "expm-multiply",
+  "timestamp": "2026-08-09T10:42:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 4.1316,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19604,
+    "input_tokens": 123,
+    "cache_creation_input_tokens": 64686,
+    "cache_read_input_tokens": 1683569,
+    "total_cost_usd": 0.36696140000000016,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19604,
+    "reasoning_seconds": 256.7,
+    "tool_seconds": 64.6,
+    "reasoning_fraction": 0.799,
+    "reasoning_tokens": 7172,
+    "assistant_messages": 41,
+    "stop_reason": "completed",
+    "tool_calls": 40,
+    "wall_seconds": 322.4,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nimport scipy.sparse\nimport scipy.sparse.linalg\n\n\ndef expm_multiply(A, B, start=None, stop=None, num=None,\n                  endpoint=None, traceA=None):\n    \"\"\"Compute the action of a sparse matrix exponential.\"\"\"\n    # Keep the implementation local: the submission is intentionally a single\n    # public entry point and does not depend on SciPy's private implementation.\n    theta = {\n        1: 2.29e-16, 2: 2.58e-8, 3: 1.39e-5, 4: 3.40e-4,\n        5: 2.40e-3, 6: 9.07e-3, 7: 2.38e-2, 8: 5.00e-2,\n        9: 8.96e-2, 10: 1.44e-1, 11: 2.14e-1, 12: 3.00e-1,\n        13: 4.00e-1, 14: 5.14e-1, 15: 6.41e-1, 16: 7.81e-1,\n        17: 9.31e-1, 18: 1.09, 19: 1.26, 20: 1.44, 21: 1.62,\n        22: 1.82, 23: 2.01, 24: 2.22, 25: 2.43, 26: 2.64,\n        27: 2.86, 28: 3.08, 29: 3.31, 30: 3.54, 35: 4.7,\n        40: 6.0, 45: 7.2, 50: 8.5, 55: 9.9,\n    }\n    tol = 2.0 ** -53\n\n    def inf_norm(x):\n        ax = np.abs(x)\n        if x.ndim == 1:\n            return np.max(ax)\n        return np.max(np.sum(ax, axis=1))\n\n    def one_norm(x):\n        # x is sparse in all supported calls.  This is the same exact norm\n        # used by the reference implementation, without dense conversion.\n        return max(np.asarray(np.abs(x).sum(axis=0)).ravel())\n\n    def power_norm(x, p):\n        op = scipy.sparse.linalg.aslinearoperator(x) ** p\n        return scipy.sparse.linalg.onenormest(op)\n\n    def p_max(m_max):\n        root = np.sqrt(m_max)\n        lo = int(np.floor(root))\n        hi = int(np.ceil(root + 1))\n        return max(p for p in range(lo, hi + 1)\n                   if p * (p - 1) <= m_max + 1)\n\n    def condition(norm, n0, m_max=55, ell=2):\n        pm = p_max(m_max)\n        a = 2 * ell * pm * (pm + 3)\n        b = theta[m_max] / float(n0 * m_max)\n        return norm <= a * b\n\n    def fragment(norm, n0, m_max=55, ell=2):\n        best_m = None\n        best_s = None\n        if condition(norm.onenorm(), n0, m_max, ell):\n            for m, th in theta.items():\n                s = int(np.ceil(norm.onenorm() / th))\n                if best_m is None or m * s < best_m * best_s:\n                    best_m, best_s = m, s\n        else:\n            for p in range(2, p_max(m_max) + 1):\n                for m in range(p * (p - 1) - 1, m_max + 1):\n                    if m in theta:\n                        s = int(np.ceil(norm.alpha(p) / theta[m]))\n                        if best_m is None or m * s < best_m * best_s:\n                            best_m, best_s = m, s\n            best_s = max(best_s, 1)\n        return best_m, best_s\n\n    class NormInfo:\n        __slots__ = (\"a\", \"a1\", \"ell\", \"scale\", \"dvals\")\n        def __init__(self, a, a1, ell=2):\n            self.a = a\n            self.a1 = a1\n            self.ell = ell\n            self.scale = 1\n            self.dvals = {}\n        def onenorm(self):\n            return self.scale * self.a1\n        def set_scale(self, scale):\n            self.scale = scale\n        def d(self, p):\n            if p not in self.dvals:\n                self.dvals[p] = power_norm(self.a, p) ** (1.0 / p)\n            return self.scale * self.dvals[p]\n        def alpha(self, p):\n            return max(self.d(p), self.d(p + 1))\n\n    def simple_core(M, Y, t, mu, m_star, s):\n        F = Y\n        eta = np.exp(t * mu / float(s))\n        for _ in range(s):\n            c1 = inf_norm(Y)\n            for j in range(m_star):\n                Y = (t / float(s * (j + 1))) * M.dot(Y)\n                c2 = inf_norm(Y)\n                F = F + Y\n                if c1 + c2 <= tol * inf_norm(F):\n                    break\n                c1 = c2\n            F = eta * F\n            Y = F\n        return F\n\n    def choose(M, a1, n0, t):\n        if t * a1 == 0:\n            return 0, 1, None\n        ni = NormInfo(t * M, t * a1)\n        m, s = fragment(ni, n0, ell=2)\n        return m, s, ni\n\n    def simple(M, Y, t=1.0):\n        if len(M.shape) != 2 or M.shape[0] != M.shape[1]:\n            raise ValueError('expected A to be like a square matrix')\n        if M.shape[1] != Y.shape[0]:\n            raise ValueError(f'shapes of matrices A {M.shape} and B {Y.shape}'\n                             ' are incompatible')\n        if Y.ndim == 1:\n            n0 = 1\n        elif Y.ndim == 2:\n            n0 = Y.shape[1]\n        else:\n            raise ValueError('expected B to be like a matrix or a vector')\n        n = M.shape[0]\n        if traceA is None:\n            tr = M.trace()\n        else:\n            tr = traceA\n        mu = tr / float(n)\n        ident = scipy.sparse.eye(n, dtype=M.dtype, format='csr')\n        M = M - mu * ident\n        a1 = one_norm(M)\n        m, s, _ = choose(M, a1, n0, t)\n        return simple_core(M, Y, t, mu, m, s)\n\n    def interval(M, Y):\n        if len(M.shape) != 2 or M.shape[0] != M.shape[1]:\n            raise ValueError('expected A to be like a square matrix')\n        if M.shape[1] != Y.shape[0]:\n            raise ValueError(f'shapes of matrices A {M.shape} and B {Y.shape}'\n                             ' are incompatible')\n        if Y.ndim == 1:\n            n0 = 1\n        elif Y.ndim == 2:\n            n0 = Y.shape[1]\n        else:\n            raise ValueError('expected B to be like a matrix or a vector')\n        n = M.shape[0]\n        tr = M.trace() if traceA is None else traceA\n        mu = tr / float(n)\n        kwargs = {'retstep': True}\n        if num is not None:\n            kwargs['num'] = num\n        if endpoint is not None:\n            kwargs['endpoint'] = endpoint\n        samples, h = np.linspace(start, stop, **kwargs)\n        ns = len(samples)\n        if ns < 2:\n            raise ValueError('at least two time points are required')\n        q = ns - 1\n        t0 = samples[0]\n        tq = samples[q]\n        X = np.empty((ns,) + Y.shape,\n                     dtype=np.result_type(M.dtype, Y.dtype, float))\n        t = tq - t0\n        ident = scipy.sparse.eye(n, dtype=M.dtype, format='csr')\n        M = M - mu * ident\n        a1 = one_norm(M)\n        if t * a1 == 0:\n            m_star, s = 0, 1\n            ni = None\n        else:\n            ni = NormInfo(t * M, t * a1)\n            m_star, s = fragment(ni, n0, ell=2)\n        X[0] = simple_core(M, Y, t0, mu, m_star, s)\n\n        if q <= s:\n            if ni is not None and ni.onenorm() != 0:\n                ni.set_scale(1.0 / q)\n                mm, ss = fragment(ni, n0, ell=2)\n                ni.set_scale(1)\n            else:\n                mm, ss = 0, 1\n            for k in range(q):\n                X[k + 1] = simple_core(M, X[k], h, mu, mm, ss)\n            return X\n\n        if q % s == 0:\n            d = q // s\n            K = np.empty((m_star + 1,) + Y.shape, dtype=X.dtype)\n            for i in range(s):\n                K[0] = X[i * d]\n                # K[p] does not depend on k.  The pinned implementation\n                # accidentally leaves high_p at zero in this branch and\n                # recomputes these same sparse products for every k.  Keep\n                # the term/addition order, but retain each already computed\n                # vector and its norm.\n                high_p = 0\n                K_norms = np.empty(m_star + 1, dtype=float)\n                K_norms[0] = inf_norm(K[0])\n                for k in range(1, d + 1):\n                    F = K[0].copy()\n                    c1 = K_norms[0]\n                    for p in range(1, m_star + 1):\n                        if p > high_p:\n                            K[p] = h * M.dot(K[p - 1]) / float(p)\n                            K_norms[p] = inf_norm(K[p])\n                            high_p = p\n                        coeff = float(pow(k, p))\n                        F += coeff * K[p]\n                        c2 = coeff * K_norms[p]\n                        if c1 + c2 <= tol * inf_norm(F):\n                            break\n                        c1 = c2\n                    X[k + i * d] = np.exp(k * h * mu) * F\n            return X\n\n        d = q // s\n        j = q // d\n        r = q - d * j\n        K = np.empty((m_star + 1,) + Y.shape, dtype=X.dtype)\n        for i in range(j + 1):\n            K[0] = X[i * d]\n            high_p = 0\n            effective_d = d if i < j else r\n            K_norms = np.empty(m_star + 1, dtype=float)\n            K_norms[0] = inf_norm(K[0])\n            for k in range(1, effective_d + 1):\n                F = K[0].copy()\n                c1 = K_norms[0]\n                for p in range(1, m_star + 1):\n                    if p == high_p + 1:\n                        K[p] = h * M.dot(K[p - 1]) / float(p)\n                        K_norms[p] = inf_norm(K[p])\n                        high_p = p\n                    coeff = float(pow(k, p))\n                    F += coeff * K[p]\n                    c2 = coeff * K_norms[p]\n                    if c1 + c2 <= tol * inf_norm(F):\n                        break\n                    c1 = c2\n                X[k + i * d] = np.exp(k * h * mu) * F\n        return X\n\n    if all(arg is None for arg in (start, stop, num, endpoint)):\n        return simple(A, B)\n    return interval(A, B)\n",
+  "solution_sha256": "acda72d00fff9e8f8603aad0f03e258a2abe4a72ab26fcc4c12f83e86833653a",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target or its private helpers",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: expm_multiply(A, B, start=1, stop=2, num=3, endpoint=True)",
+      "ok": true
+    },
+    {
+      "name": "matches on the realistic multi-time-point call shape",
+      "ok": true
+    },
+    {
+      "name": "matches on the single-time-point default call",
+      "ok": true
+    },
+    {
+      "name": "num=1 raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "core0-few-timepoints-le-s",
+      "ok": true
+    },
+    {
+      "label": "core1-tiny",
+      "ok": true
+    },
+    {
+      "label": "core1-moderate",
+      "ok": true
+    },
+    {
+      "label": "core2-tiny",
+      "ok": true
+    },
+    {
+      "label": "core2-moderate",
+      "ok": true
+    },
+    {
+      "label": "single-timepoint-default",
+      "ok": true
+    },
+    {
+      "label": "single-timepoint-vector-B",
+      "ok": true
+    },
+    {
+      "label": "interval-vector-B",
+      "ok": true
+    },
+    {
+      "label": "endpoint-false",
+      "ok": true
+    },
+    {
+      "label": "traceA-given",
+      "ok": true
+    },
+    {
+      "label": "negative-time-range",
+      "ok": true
+    },
+    {
+      "label": "complex-dtype",
+      "ok": true
+    },
+    {
+      "label": "complex-single-timepoint",
+      "ok": true
+    },
+    {
+      "label": "csc-format",
+      "ok": true
+    },
+    {
+      "label": "old-style-sparse-matrix",
+      "ok": true
+    },
+    {
+      "label": "moderate-scale",
+      "ok": true
+    },
+    {
+      "label": "invalid:non-square-A",
+      "ok": true
+    },
+    {
+      "label": "invalid:shape-mismatch",
+      "ok": true
+    },
+    {
+      "label": "invalid:too-few-timepoints",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=700",
+      "n": 700,
+      "density": 0.02,
+      "num": 130,
+      "n0": 12,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 858.6394,
+      "t_original_ms_std": 1.0776,
+      "t_solution_ms_mean": 237.6637,
+      "t_solution_ms_std": 1.8248,
+      "speedup": 3.6128
+    },
+    {
+      "label": "n=1000",
+      "n": 1000,
+      "density": 0.015,
+      "num": 160,
+      "n0": 14,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1581.1872,
+      "t_original_ms_std": 2.2681,
+      "t_solution_ms_mean": 393.0445,
+      "t_solution_ms_std": 1.259,
+      "speedup": 4.0229
+    },
+    {
+      "label": "n=1400",
+      "n": 1400,
+      "density": 0.01,
+      "num": 190,
+      "n0": 16,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2518.6384,
+      "t_original_ms_std": 0.9922,
+      "t_solution_ms_mean": 594.0895,
+      "t_solution_ms_std": 0.1537,
+      "speedup": 4.2395
+    },
+    {
+      "label": "n=1900",
+      "n": 1900,
+      "density": 0.008,
+      "num": 230,
+      "n0": 18,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4701.6422,
+      "t_original_ms_std": 0.9439,
+      "t_solution_ms_mean": 994.1697,
+      "t_solution_ms_std": 3.8773,
+      "speedup": 4.7292
+    },
+    {
+      "label": "single-timepoint-guard",
+      "n": 2000,
+      "density": 0.01,
+      "num": null,
+      "n0": 16,
+      "scored": false,
+      "reps": 7,
+      "reps_orig": 7,
+      "t_original_ms_mean": 72.1672,
+      "t_original_ms_std": 0.3112,
+      "t_solution_ms_mean": 71.7232,
+      "t_solution_ms_std": 0.034,
+      "speedup": 1.0062
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167026",
+    "array_job_id": "2167017",
+    "array_task_id": "6",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 68,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

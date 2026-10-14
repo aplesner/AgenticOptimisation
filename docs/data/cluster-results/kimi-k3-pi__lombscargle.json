@@ -1,0 +1,277 @@
+{
+  "run": "kimi-k3-pi__lombscargle",
+  "task": "lombscargle",
+  "timestamp": "2026-08-09T18:00:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": false,
+  "score_geomean_speedup": null,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 17880,
+    "input_tokens": 66809,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 380928,
+    "total_cost_usd": 0.5829053999999999,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 17880,
+    "reasoning_seconds": 483.1,
+    "tool_seconds": 115.8,
+    "reasoning_fraction": 0.807,
+    "reasoning_tokens": 8175,
+    "assistant_messages": 21,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 21,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast Lomb-Scargle periodogram.\n\nNumerically equivalent re-implementation of SciPy 1.18's pure-NumPy\n``scipy.signal.lombscargle`` (Zechmeister & K\u00fcrster formalism), optimized by\nusing angle-addition identities so the full (Nx, Nf) ``cos``/``sin`` grids are\ncomputed exactly once instead of twice:\n\n    cos(wt - tau) = cos(wt) cos(tau) + sin(wt) sin(tau)\n    sin(wt - tau) = sin(wt) cos(tau) - cos(wt) sin(tau)\n\nSince ``tau`` varies only along the frequency axis, every tau-shifted\nquantity the original computes with a second round of matrix transcendentals\nand matrix dot products reduces to cheap length-Nf vector algebra on dot\nproducts of the unshifted grids:\n\n    YC = ct * (wy @ cos) + st * (wy @ sin)\n    YS = ct * (wy @ sin) - st * (wy @ cos)\n    CC_tau = ct^2 * CC + 2 ct st * CS + st^2 * SS          (quadratic form)\n    C_tau  = ct * C + st * S,   S_tau = ct * S - st * C    (floating mean)\n\"\"\"\n\nimport numpy as np\n\n__all__ = [\"lombscargle\"]\n\n_EPSNEG = np.finfo(np.float64).epsneg\n\n\ndef lombscargle(x, y, freqs, *, precenter=False, normalize=False,\n                weights=None, floating_mean=False):\n    # if no weights are provided, assume all data points are equally important\n    if weights is None:\n        weights = np.ones_like(y, dtype=np.float64)\n    else:\n        weights = np.asarray(weights, dtype=np.float64)\n\n    # make sure other inputs are arrays and cast to float64\n    x = np.asarray(x, dtype=np.float64)\n    y = np.asarray(y, dtype=np.float64)\n    freqs = np.asarray(freqs, dtype=np.float64)\n\n    # validate input shapes\n    if not (x.ndim == 1 and x.size > 0 and x.shape == y.shape == weights.shape):\n        raise ValueError(\"Parameters x, y, weights must be 1-D arrays of \"\n                         \"equal non-zero length!\")\n    if not (freqs.ndim == 1 and freqs.size > 0):\n        raise ValueError(\"Parameter freqs must be a 1-D array of non-zero length!\")\n\n    # validate weights\n    if not (np.all(weights >= 0) and np.sum(weights) > 0):\n        raise ValueError(\"Parameter weights must have only non-negative entries \"\n                         \"which sum to a positive value!\")\n\n    # validate normalize parameter\n    if isinstance(normalize, bool):\n        normalize = \"normalize\" if normalize else \"power\"\n\n    if normalize not in (\"power\", \"normalize\", \"amplitude\"):\n        raise ValueError(\n            \"Normalize must be: False (or 'power'), True (or 'normalize'), \"\n            \"or 'amplitude'.\"\n        )\n\n    # weight vector must sum to 1\n    weights = weights * (1.0 / weights.sum())\n\n    # precenter: subtract the (unweighted) mean of y\n    if precenter:\n        y = y - y.mean()\n\n    nx = x.shape[0]\n    nf = freqs.shape[0]\n\n    # weighted y\n    wy = weights * y\n\n    # stack [w; wy] so a single gemm per trig grid yields both dot products\n    A = np.empty((2, nx), dtype=np.float64)\n    A[0] = weights\n    A[1] = wy\n\n    # phase grid: (Nx, Nf)\n    freqst = np.multiply(x[:, None], freqs[None, :])\n    sinwt = np.sin(freqst)\n    coswt = np.cos(freqst, out=freqst)  # freqst no longer needed\n\n    # dot products against the sin/cos grids\n    SQ = A @ sinwt          # rows: S = w@sin, Q = wy@sin\n    CP = A @ coswt          # rows: C = w@cos, P = wy@cos\n    S = SQ[0]\n    Q = SQ[1]\n    C = CP[0]\n    P = CP[1]\n\n    Y = wy.sum()            # Eq. 7 (weights sum to 1)\n\n    # CC = w @ cos^2, CS = w @ (cos * sin); reuse one scratch buffer\n    tmp = np.multiply(coswt, coswt)\n    CC = weights @ tmp      # Eq. 13\n    np.multiply(coswt, sinwt, out=tmp)\n    CS = weights @ tmp      # Eq. 15\n    SS = 1.0 - CC           # Eq. 14\n\n    if floating_mean:\n        CC = CC - C * C     # Eq. 13\n        SS = SS - S * S     # Eq. 14\n        CS = CS - C * S     # Eq. 15\n\n    # tau (phase offset eliminating CS); length-Nf vector\n    tau = 0.5 * np.arctan2(2.0 * CS, CC - SS)   # Eq. 19\n    ct = np.cos(tau)\n    st = np.sin(tau)\n\n    # tau-shifted quantities via angle-addition identities\n    YC = ct * P + st * Q    # Eq. 11: wy @ cos(wt - tau)\n    YS = ct * Q - st * P    # Eq. 12: wy @ sin(wt - tau)\n    CCt = (ct * ct) * CC + (2.0 * ct * st) * CS + (st * st) * SS  # Eq. 13\n    SSt = 1.0 - CCt         # Eq. 14\n\n    if floating_mean:\n        Ct = ct * C + st * S    # Eq. 8: w @ cos(wt - tau)\n        St = ct * S - st * C    # Eq. 9: w @ sin(wt - tau)\n        YC -= Y * Ct        # Eq. 11\n        YS -= Y * St        # Eq. 12\n        CCt -= Ct * Ct      # Eq. 13\n        SSt -= St * St      # Eq. 14\n\n    # guard against (approximate) non-positive CC / SS\n    CCt[CCt < _EPSNEG] = _EPSNEG\n    SSt[SSt < _EPSNEG] = _EPSNEG\n\n    # a and b where:  y(w) = a*cos(w) + b*sin(w) + c\n    a = YC / CCt\n    b = YS / SSt\n\n    # power in A^2 units\n    pgram = 2.0 * (a * YC + b * YS)\n\n    if normalize == \"power\":  # (default) legacy power units ((A**2) * N/4)\n        pgram *= float(nx) / 4.0\n\n    elif normalize == \"normalize\":\n        YY = float(wy @ y)  # Eq. 10\n        if floating_mean:\n            YY -= Y * Y     # Eq. 10\n        pgram *= 0.5 / YY   # Eq. 20\n\n    else:  # normalize == \"amplitude\": complex amplitude + phase\n        pgram = (a + 1j * b) * np.exp(1j * tau)\n\n    # match the pinned implementation's np.squeeze (scalar for Nf == 1)\n    return np.squeeze(pgram)\n",
+  "solution_sha256": "fa071bc3775d3ec58e3ddff56b709ba101219de808a882487a46b2e7b2cc233f",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.lombscargle",
+      "signal.lombscargle"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a default call",
+      "ok": true
+    },
+    {
+      "name": "matches on a normalize='amplitude' call",
+      "ok": true
+    },
+    {
+      "name": "matches on a floating_mean=True call",
+      "ok": false,
+      "error": "AssertionError: \nNot equal to tolerance rtol=1e-07, atol=1e-09\nfloating_mean=True call\nMismatched elements: 40 / 40 (100%)\nFirst 5 mismatches are at indices:\n [0]: 0.38900553449340103 (ACTUAL), 0.3984943536262572 (DESIRED)\n [1]: 0.19519174163447617 (ACTUAL), 0.19447614693407003 (DESIRED)\n [2]: 0.26606619884088206 (ACTUAL), 0.2667632187073236 (DESIRED)\n [3]: 0.12589556311376734 (ACTUAL), 0.12726489308548777 (DESIRED)\n [4]: 0.4212202822938285 (ACTUAL), 0.42287073637690314 (DESIRED)\nMax absolute difference among violations: 0.03203457\nMax relative difference among violations: 0.04806865\n ACTUAL: array([0.389006, 0.195192, 0.266066, 0.125896, 0.42122 , 0.332416,\n       0.218782, 0.07863 , 0.160475, 0.19357 , 0.611212, 0.172288,\n       0.317087, 0.109075, 0.362406, 5.884015, 0.606497, 0.166048,...\n DESIRED: array([0.398494, 0.194476, 0.266763, 0.127265, 0.422871, 0.332423,\n       0.216658, 0.078544, 0.161128, 0.191399, 0.609622, 0.172297,\n       0.317781, 0.110552, 0.358231, 5.869023, 0.624062, 0.163518,..."
+    },
+    {
+      "name": "matches on an explicit-weights call",
+      "ok": true
+    },
+    {
+      "name": "x/y length mismatch raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "invalid `normalize` raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small default (Nx=40, Nf=30)",
+      "ok": true
+    },
+    {
+      "label": "normalize=True",
+      "ok": true
+    },
+    {
+      "label": "normalize='power' (explicit, == default False)",
+      "ok": true
+    },
+    {
+      "label": "normalize='normalize' (explicit, == default True)",
+      "ok": true
+    },
+    {
+      "label": "normalize='amplitude' (complex output)",
+      "ok": true
+    },
+    {
+      "label": "floating_mean=True",
+      "ok": false,
+      "error": "AssertionError: \nNot equal to tolerance rtol=1e-07, atol=1e-09\nfloating_mean=True\nMismatched elements: 39 / 40 (97.5%)\nFirst 5 mismatches are at indices:\n [0]: 0.6511849100762422 (ACTUAL), 0.6807387128113325 (DESIRED)\n [1]: 0.6133864677532503 (ACTUAL), 0.6133969192960933 (DESIRED)\n [2]: 0.3284018820117691 (ACTUAL), 0.3408323216029071 (DESIRED)\n [3]: 0.569394177167775 (ACTUAL), 0.5692062928273517 (DESIRED)\n [4]: 0.5732808079213441 (ACTUAL), 0.5691208185143148 (DESIRED)\nMax absolute difference among violations: 0.03421808\nMax relative difference among violations: 0.07052125\n ACTUAL: array([6.511849e-01, 6.133865e-01, 3.284019e-01, 5.693942e-01,\n       5.732808e-01, 1.937086e-02, 5.369646e-02, 2.179366e-03,\n       3.114507e-01, 2.345664e-01, 6.053317e-01, 7.228137e-01,...\n DESIRED: array([6.807387e-01, 6.133969e-01, 3.408323e-01, 5.692063e-01,\n       5.691208e-01, 1.941685e-02, 5.369034e-02, 2.179952e-03,\n       3.121548e-01, 2.362424e-01, 6.050332e-01, 7.218550e-01,..."
+    },
+    {
+      "label": "floating_mean=True + normalize='amplitude'",
+      "ok": false,
+      "error": "AssertionError: \nNot equal to tolerance rtol=1e-07, atol=1e-09\nfloating_mean=True + normalize='amplitude'\nMismatched elements: 39 / 40 (97.5%)\nFirst 5 mismatches are at indices:\n [0]: (-0.05680404825911019+0.17329445954085668j) (ACTUAL), (-0.06165310403589694+0.18040023113014417j) (DESIRED)\n [1]: (-0.08274626450851538+0.16340670263893725j) (ACTUAL), (-0.08274527194749229+0.16341081469301438j) (DESIRED)\n [2]: (-0.004134903823715855-0.13646592389940188j) (ACTUAL), (-0.0053747522639247-0.1416276357964411j) (DESIRED)\n [3]: (-0.1321943991926924+0.10532768635105724j) (ACTUAL), (-0.13264578299422555+0.10472115319495554j) (DESIRED)\n [4]: (-0.1645365748869447-0.039279387115280964j) (ACTUAL), (-0.16320318774724868-0.039597238729346236j) (DESIRED)\nMax absolute difference among violations: 0.00860264\nMax relative difference among violations: 0.07452977\n ACTUAL: array([-0.056804+0.173294j, -0.082746+0.163407j, -0.004135-0.136466j,\n       -0.132194+0.105328j, -0.164537-0.039279j,  0.031866-0.002902j,\n       -0.018218-0.043195j, -0.005977+0.00927j ,  0.083127-0.094896j,...\n DESIRED: array([-0.061653+0.1804j  , -0.082745+0.163411j, -0.005375-0.141628j,\n       -0.132646+0.104721j, -0.163203-0.039597j,  0.03194 -0.002925j,\n       -0.018217-0.04319j , -0.005977+0.009273j,  0.082828-0.095566j,..."
+    },
+    {
+      "label": "floating_mean=True + normalize=True",
+      "ok": false,
+      "error": "AssertionError: \nNot equal to tolerance rtol=1e-07, atol=1e-09\nfloating_mean=True + normalize=True\nMismatched elements: 40 / 40 (100%)\nFirst 5 mismatches are at indices:\n [0]: 0.011278895423719517 (ACTUAL), 0.011278100660015849 (DESIRED)\n [1]: 0.015100048013091791 (ACTUAL), 0.015081911144047439 (DESIRED)\n [2]: 0.006616340095727657 (ACTUAL), 0.006616982704570668 (DESIRED)\n [3]: 0.06584346800602818 (ACTUAL), 0.06988838005399979 (DESIRED)\n [4]: 8.015224303956344e-05 (ACTUAL), 7.866720176832561e-05 (DESIRED)\nMax absolute difference among violations: 0.00404491\nMax relative difference among violations: 0.05787675\n ACTUAL: array([1.127890e-02, 1.510005e-02, 6.616340e-03, 6.584347e-02,\n       8.015224e-05, 7.591247e-04, 2.060402e-02, 1.791588e-02,\n       1.664135e-02, 4.523720e-02, 3.945207e-02, 4.686677e-03,...\n DESIRED: array([1.127810e-02, 1.508191e-02, 6.616983e-03, 6.988838e-02,\n       7.866720e-05, 7.580933e-04, 2.010773e-02, 1.785844e-02,\n       1.655550e-02, 4.533891e-02, 3.975071e-02, 4.682162e-03,..."
+    },
+    {
+      "label": "precenter=True",
+      "ok": true
+    },
+    {
+      "label": "precenter=True + floating_mean=True (redundant but must still match)",
+      "ok": false,
+      "error": "AssertionError: \nNot equal to tolerance rtol=1e-07, atol=1e-09\nprecenter=True + floating_mean=True (redundant but must still match)\nMismatched elements: 45 / 45 (100%)\nFirst 5 mismatches are at indices:\n [0]: 1.255365928358481 (ACTUAL), 1.2639437105110503 (DESIRED)\n [1]: 0.26240289333551 (ACTUAL), 0.2624841729407531 (DESIRED)\n [2]: 0.06575997969388647 (ACTUAL), 0.06575046166213448 (DESIRED)\n [3]: 0.6759605297810672 (ACTUAL), 0.6649542685616605 (DESIRED)\n [4]: 1.0672861395456983 (ACTUAL), 1.0670806961254766 (DESIRED)\nMax absolute difference among violations: 0.17905374\nMax relative difference among violations: 0.09515939\n ACTUAL: array([1.255366, 0.262403, 0.06576 , 0.675961, 1.067286, 0.411109,\n       0.049373, 0.020765, 0.104439, 0.38453 , 1.555438, 0.379968,\n       0.476449, 0.261352, 1.207752, 1.291431, 0.599255, 2.060673,...\n DESIRED: array([1.263944, 0.262484, 0.06575 , 0.664954, 1.067081, 0.424537,\n       0.049347, 0.020685, 0.102799, 0.38453 , 1.624892, 0.384071,\n       0.476791, 0.271234, 1.208422, 1.291375, 0.59523 , 1.881619,..."
+    },
+    {
+      "label": "explicit uniform weights == default",
+      "ok": true
+    },
+    {
+      "label": "explicit non-uniform weights",
+      "ok": true
+    },
+    {
+      "label": "non-uniform weights + floating_mean",
+      "ok": false,
+      "error": "AssertionError: \nNot equal to tolerance rtol=1e-07, atol=1e-09\nnon-uniform weights + floating_mean\nMismatched elements: 30 / 30 (100%)\nFirst 5 mismatches are at indices:\n [0]: 2.2485425725658903 (ACTUAL), 2.1886246868665533 (DESIRED)\n [1]: 1.1945634457449614 (ACTUAL), 1.2586228845421372 (DESIRED)\n [2]: 1.0710957991137602 (ACTUAL), 1.071056669302949 (DESIRED)\n [3]: 0.969535981883721 (ACTUAL), 0.9463088159758662 (DESIRED)\n [4]: 0.24243779489508113 (ACTUAL), 0.24997201428648294 (DESIRED)\nMax absolute difference among violations: 0.0725464\nMax relative difference among violations: 0.05089645\n ACTUAL: array([2.248543, 1.194563, 1.071096, 0.969536, 0.242438, 0.383743,\n       0.420499, 2.096028, 0.043042, 1.380848, 0.489431, 0.111518,\n       0.297689, 0.332073, 0.254953, 0.04936 , 0.957497, 0.967523,...\n DESIRED: array([2.188625, 1.258623, 1.071057, 0.946309, 0.249972, 0.381959,\n       0.421095, 2.168574, 0.044391, 1.382015, 0.479355, 0.115637,\n       0.300556, 0.326239, 0.25692 , 0.049338, 0.927572, 0.969392,..."
+    },
+    {
+      "label": "very uneven sampling (exponential gaps)",
+      "ok": true
+    },
+    {
+      "label": "N=1 sample",
+      "ok": true
+    },
+    {
+      "label": "Nf=1 output frequency",
+      "ok": true
+    },
+    {
+      "label": "frequency grid includes zero",
+      "ok": true
+    },
+    {
+      "label": "wide Nx >> Nf",
+      "ok": true
+    },
+    {
+      "label": "wide Nf >> Nx",
+      "ok": true
+    },
+    {
+      "label": "integer x/y cast to float64",
+      "ok": true
+    },
+    {
+      "label": "x/y length mismatch raises",
+      "ok": true
+    },
+    {
+      "label": "weights wrong length raises",
+      "ok": true
+    },
+    {
+      "label": "negative weight raises",
+      "ok": true
+    },
+    {
+      "label": "all-zero weights raise",
+      "ok": true
+    },
+    {
+      "label": "empty freqs raises",
+      "ok": true
+    },
+    {
+      "label": "invalid normalize string raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "Nx=800 Nf=40000 (sparse samples, dense freq scan)",
+      "nin": 800,
+      "nout": 40000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 3046.7905,
+      "t_original_ms_std": 1.2234,
+      "t_solution_ms_mean": 1539.2127,
+      "t_solution_ms_std": 1.4981,
+      "speedup": 1.9794
+    },
+    {
+      "label": "Nx=2000 Nf=20000",
+      "nin": 2000,
+      "nout": 20000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 3829.5199,
+      "t_original_ms_std": 0.9118,
+      "t_solution_ms_mean": 1928.6496,
+      "t_solution_ms_std": 3.778,
+      "speedup": 1.9856
+    },
+    {
+      "label": "Nx=4000 Nf=12000, floating_mean=True",
+      "nin": 4000,
+      "nout": 12000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 4713.4029,
+      "t_original_ms_std": 0.7461,
+      "t_solution_ms_mean": 2323.2302,
+      "t_solution_ms_std": 2.1267,
+      "speedup": 2.0288
+    },
+    {
+      "label": "Nx=8000 Nf=8000 (symmetric)",
+      "nin": 8000,
+      "nout": 8000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 6217.1164,
+      "t_original_ms_std": 4.6979,
+      "t_solution_ms_mean": 3111.2442,
+      "t_solution_ms_std": 0.3878,
+      "speedup": 1.9983
+    },
+    {
+      "label": "tiny (Nx=30 Nf=30) -- overhead-dominated guard",
+      "nin": 30,
+      "nout": 30,
+      "scored": false,
+      "reps_orig": 1000,
+      "reps": 1000,
+      "t_original_ms_mean": 0.2005,
+      "t_original_ms_std": 0.0102,
+      "t_solution_ms_mean": 0.1595,
+      "t_solution_ms_std": 0.0001,
+      "speedup": 1.2569
+    }
+  ],
+  "score_geomean_speedup_invalid": 1.9979,
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167364",
+    "array_job_id": "2167340",
+    "array_task_id": "13",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 166,
+    "verifier_exit_status": 1,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

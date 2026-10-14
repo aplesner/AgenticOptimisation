@@ -1,0 +1,258 @@
+{
+  "run": "glm-5-2__stft-forward",
+  "task": "stft-forward",
+  "timestamp": "2026-08-09T18:32:38+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 18.2517,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 37760,
+    "input_tokens": 193457,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 952512,
+    "total_cost_usd": 0.37586566907999996,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 37760,
+    "reasoning_seconds": 554.7,
+    "tool_seconds": 30.9,
+    "reasoning_fraction": 0.947,
+    "reasoning_tokens": 29552,
+    "assistant_messages": 24,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 24,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of ``scipy.signal.ShortTimeFFT.stft``.\n\nFaithful port of the pinned ``signal_short_time_fft.py`` logic, with the\nper-segment Python loop replaced by a single batched ``scipy.fft`` call over\na 2-D array of windowed segments built via ``sliding_window_view``.\n\"\"\"\n\nimport numpy as np\nimport scipy.fft as fft_lib\nfrom numpy.lib.stride_tricks import sliding_window_view\n\n# Keyword arguments for np.pad matching the pinned _x_slices implementation:\n_PAD_KWS = {\n    'zeros': dict(mode='constant', constant_values=(0, 0)),\n    'edge': dict(mode='edge'),\n    'even': dict(mode='reflect', reflect_type='even'),\n    'odd': dict(mode='reflect', reflect_type='odd'),\n}\n_VALID_PAD = ('zeros', 'edge', 'even', 'odd')\n_VALID_FFT = ('twosided', 'centered', 'onesided', 'onesided2X')\n\n\ndef _pre_padding(win, m_num, m_num_mid, hop):\n    \"\"\"Port of ``ShortTimeFFT._pre_padding`` -> returns (k_min, p_min).\"\"\"\n    w2 = win.real ** 2 + win.imag ** 2\n    n0 = -m_num_mid\n    for p_, n_ in enumerate(range(n0, n0 - m_num - 1, -hop)):\n        n_next = n_ - hop\n        if n_next + m_num <= 0 or np.all(w2[n_next:] == 0):\n            return n_, -p_\n    raise RuntimeError(\"This code line should never run! Please file a bug.\")\n\n\ndef _post_padding(win, m_num, m_num_mid, hop, n):\n    \"\"\"Port of ``ShortTimeFFT._post_padding`` -> returns (k_max, p_max).\"\"\"\n    m2p = m_num - m_num_mid\n    if not (n >= m2p):\n        raise ValueError(f\"Parameter n must be >= ceil(m_num/2) = {m2p}!\")\n    w2 = win.real ** 2 + win.imag ** 2\n    q1 = n // hop\n    k1 = q1 * hop - m_num_mid\n    for q_, k_ in enumerate(range(k1, n + m_num, hop), start=q1):\n        n_next = k_ + hop\n        if n_next >= n or np.all(w2[:n - n_next] == 0):\n            return k_ + m_num, q_ + 1\n    raise RuntimeError(\"This code line should never run! Please file a bug.\")\n\n\ndef stft(win, hop, fs, x, *, fft_mode='onesided', mfft=None, phase_shift=0,\n         p0=None, p1=None, k_offset=0, padding='zeros'):\n    \"\"\"Behave like ``ShortTimeFFT(win, hop, fs, fft_mode=fft_mode, mfft=mfft,\n    phase_shift=phase_shift).stft(x, p0=p0, p1=p1, k_offset=k_offset,\n    padding=padding)`` from the pinned source.\"\"\"\n    # ---- ShortTimeFFT.__init__ - equivalent setup / validation ----\n    win = np.asarray(win)\n    if not (win.ndim == 1 and win.size > 0):\n        raise ValueError(f\"Parameter win must be 1d, but {win.shape=}!\")\n    if not all(np.isfinite(win)):\n        raise ValueError(\"Parameter win must have finite entries!\")\n    if not (hop >= 1 and isinstance(hop, (int, np.integer))):\n        raise ValueError(f\"Parameter {hop=} is not an integer >= 1!\")\n    if not (fs > 0):\n        raise ValueError(f\"Sampling frequency fs={fs} must be positive!\")\n\n    m_num = win.shape[0]\n    m_num_mid = m_num // 2\n\n    # mfft setter\n    if mfft is None:\n        mfft = m_num\n    else:\n        if not (mfft >= m_num):\n            raise ValueError(f\"Attribute mfft={mfft} needs to be at least the \"\n                             f\"window length m_num={m_num}!\")\n        mfft = int(mfft)\n\n    # fft_mode setter\n    if fft_mode not in _VALID_FFT:\n        raise ValueError(f\"fft_mode='{fft_mode}' not in {_VALID_FFT}!\")\n    onesided_fft = fft_mode in ('onesided', 'onesided2X')\n    if onesided_fft and np.iscomplexobj(win):\n        raise ValueError(f\"One-sided spectra, i.e., fft_mode='{fft_mode}', \"\n                         \"are not allowed for complex-valued windows!\")\n\n    # phase_shift setter\n    if phase_shift is not None:\n        if not isinstance(phase_shift, (int, np.integer)):\n            raise ValueError(f\"phase_shift={phase_shift} has the unit samples. \"\n                             \"Hence it needs to be an int or it may be None!\")\n        if not (-mfft < phase_shift < mfft):\n            raise ValueError(\"-mfft < phase_shift < mfft does not hold \"\n                             f\"for mfft={mfft}, phase_shift={phase_shift}!\")\n        phase_shift = int(phase_shift)\n\n    # ---- stft_detrend ----\n    x = np.asarray(x)\n    if onesided_fft and np.iscomplexobj(x):\n        raise ValueError(f\"Complex-valued `x` not allowed for {fft_mode=}'! \"\n                         \"Set property `fft_mode` to 'twosided' or 'centered'.\")\n    n = x.shape[-1]\n    m2p = m_num - m_num_mid\n    if not (n >= m2p):\n        raise ValueError(f\"of len(x) must be >= ceil(m_num/2) = {m2p}!\")\n\n    # padding validation (done in _x_slices in the pinned source)\n    if padding not in _VALID_PAD:\n        raise ValueError(f\"Parameter {padding=} not in {_VALID_PAD}!\")\n\n    # determine slice index range (p_range)\n    p_max = _post_padding(win, m_num, m_num_mid, hop, n)[1]\n    p_min = _pre_padding(win, m_num, m_num_mid, hop)[1]\n    p0_ = p_min if p0 is None else p0\n    p1_ = p_max if p1 is None else p1\n    if not (p_min <= p0_ < p1_ <= p_max):\n        raise ValueError(f\"Invalid Parameter {p0=}, {p1=}, i.e., \"\n                         f\"{p_min=} <= p0 < p1 <= {p_max=} \"\n                         f\"does not hold for signal length {n=}!\")\n\n    n_seg = p1_ - p0_\n    f_pts = mfft // 2 + 1 if onesided_fft else mfft\n\n    # ---- build the padded signal x1 (port of _x_slices preamble) ----\n    n1 = n_seg * hop\n    k0 = p0_ * hop - m_num_mid + k_offset        # start sample\n    k1 = k0 + n1 + m_num                          # end sample\n    i0, i1 = max(k0, 0), min(k1, n)               # indexes to shorten x\n    pad_width = (-min(k0, 0), max(k1 - n, 0))\n    x1 = np.pad(x[i0:i1], pad_width, **_PAD_KWS[padding])\n\n    # ---- extract all segments at once as a (n_seg, m_num) array ----\n    segs = sliding_window_view(x1, m_num)[0::hop][:n_seg]\n    segs = segs * win.conj()\n\n    # ---- _fft_func batched over all segments ----\n    # Instead of zero-padding + np.roll per the pinned ``_fft_func`` (which is a\n    # circular shift of the (zero-padded) input), apply the equivalent linear\n    # phase factor to the FFT *output* (circular-shift theorem):\n    #   DFT(roll(x, -p_s))[k] = X[k] * exp(2j*pi*k*p_s / N)\n    # This avoids a per-call ``np.roll`` copy and an explicit zero-pad\n    # (``scipy.fft``'s ``n=`` argument zero-pads internally).\n    if fft_mode == 'onesided' or fft_mode == 'onesided2X':\n        S = fft_lib.rfft(segs, n=mfft, axis=-1)\n    else:  # 'twosided' or 'centered'\n        S = fft_lib.fft(segs, n=mfft, axis=-1)\n\n    if phase_shift is not None:\n        p_s = (phase_shift + m_num_mid) % m_num\n        if p_s != 0:\n            n_bins = (mfft // 2 + 1) if onesided_fft else mfft\n            fk = np.arange(n_bins)\n            S *= np.exp(2j * np.pi * fk * p_s / mfft)\n\n    if fft_mode == 'centered':\n        S = fft_lib.fftshift(S, axes=-1)\n    elif fft_mode == 'onesided2X':  # out of scope, kept faithful\n        fac = np.sqrt(2)  # scaling is None here => psd factor; kept for parity\n        q1 = -1 if mfft % 2 == 0 else None\n        S[:, 1:q1] *= fac\n\n    # S has shape (n_seg, f_pts); return as (f_pts, n_seg).\n    return S.T\n\n\nif __name__ == '__main__':\n    # smoke test\n    rng = np.random.default_rng(0)\n    w = np.hanning(16)\n    xx = rng.standard_normal(100)\n    print(stft(w, 4, 10.0, xx).shape)\n",
+  "solution_sha256": "6878f041b3caeef8b868615ed0e1eee246d9aaa88482e4507bbfef0ebe3831ef",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.ShortTimeFFT",
+      "_short_time_fft",
+      "ShortTimeFFT("
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches reference on a basic default-kwargs call",
+      "ok": true
+    },
+    {
+      "name": "default padding argument behaves as padding='zeros'",
+      "ok": true
+    },
+    {
+      "name": "x shorter than ceil(m_num/2) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "complex x with fft_mode='onesided' raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "STFT output round-trips through the pinned ISTFT",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small hann, default kwargs",
+      "ok": true
+    },
+    {
+      "label": "complex window + complex x, twosided",
+      "ok": true
+    },
+    {
+      "label": "centered fft_mode, real x",
+      "ok": true
+    },
+    {
+      "label": "nonzero phase_shift",
+      "ok": true
+    },
+    {
+      "label": "oversampled mfft > m_num",
+      "ok": true
+    },
+    {
+      "label": "padding='edge'",
+      "ok": true
+    },
+    {
+      "label": "padding='even'",
+      "ok": true
+    },
+    {
+      "label": "padding='odd'",
+      "ok": true
+    },
+    {
+      "label": "nonzero k_offset",
+      "ok": true
+    },
+    {
+      "label": "minimal-length x",
+      "ok": true
+    },
+    {
+      "label": "larger synthetic safety net, n=5000",
+      "ok": true
+    },
+    {
+      "label": "twosided, complex x, complex window, phase_shift",
+      "ok": true
+    },
+    {
+      "label": "STFT -> ISTFT round trip (onesided)",
+      "ok": true
+    },
+    {
+      "label": "STFT -> ISTFT round trip (twosided, complex x)",
+      "ok": true
+    },
+    {
+      "label": "explicit p0/p1 slice subset",
+      "ok": true
+    },
+    {
+      "label": "x too short raises",
+      "ok": true
+    },
+    {
+      "label": "complex x + onesided raises",
+      "ok": true
+    },
+    {
+      "label": "invalid padding raises",
+      "ok": true
+    },
+    {
+      "label": "mfft < m_num raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=256 hop=64 n=2.2M",
+      "m": 256,
+      "hop": 64,
+      "n": 2200000,
+      "scored": true,
+      "reps": 6,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2100.4188,
+      "t_original_ms_std": 4.9905,
+      "t_solution_ms_mean": 93.8673,
+      "t_solution_ms_std": 0.4934,
+      "speedup": 22.3765
+    },
+    {
+      "label": "m=512 hop=128 n=6M",
+      "m": 512,
+      "hop": 128,
+      "n": 6000000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3086.4121,
+      "t_original_ms_std": 2.2938,
+      "t_solution_ms_mean": 242.2158,
+      "t_solution_ms_std": 0.021,
+      "speedup": 12.7424
+    },
+    {
+      "label": "m=256 hop=64 n=4.5M",
+      "m": 256,
+      "hop": 64,
+      "n": 4500000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4284.9069,
+      "t_original_ms_std": 3.7502,
+      "t_solution_ms_mean": 192.7706,
+      "t_solution_ms_std": 0.1874,
+      "speedup": 22.228
+    },
+    {
+      "label": "m=512 hop=64 n=4M",
+      "m": 512,
+      "hop": 64,
+      "n": 4000000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4116.4253,
+      "t_original_ms_std": 3.1766,
+      "t_solution_ms_mean": 303.3607,
+      "t_solution_ms_std": 0.0557,
+      "speedup": 13.5694
+    },
+    {
+      "label": "m=256 hop=32 n=6M",
+      "m": 256,
+      "hop": 32,
+      "n": 6000000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 11482.2254,
+      "t_original_ms_std": 3.6768,
+      "t_solution_ms_mean": 487.5397,
+      "t_solution_ms_std": 0.4507,
+      "speedup": 23.5514
+    },
+    {
+      "label": "fft-dominated-guard m=65536 hop=32768 n=20M",
+      "m": 65536,
+      "hop": 32768,
+      "n": 20000000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 791.0827,
+      "t_original_ms_std": 0.3168,
+      "t_solution_ms_mean": 638.5773,
+      "t_solution_ms_std": 0.4639,
+      "speedup": 1.2388
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167396",
+    "array_job_id": "2167340",
+    "array_task_id": "32",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 153,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

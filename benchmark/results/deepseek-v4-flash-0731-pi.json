@@ -1,0 +1,33 @@
+{
+  "run": "deepseek-v4-flash-0731-pi",
+  "timestamp": "2026-08-05T12:15:39+0200",
+  "python": "3.14.6",
+  "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "correct": false,
+  "score_geomean_speedup": null,
+  "agent": {
+    "harness": "pi",
+    "model": "deepseek/deepseek-v4-flash-0731",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 36885,
+    "input_tokens": 24805,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 688512,
+    "total_cost_usd": 0.19126133560000005,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 36885,
+    "reasoning_seconds": 343.6,
+    "tool_seconds": 220.4,
+    "reasoning_fraction": 0.609,
+    "reasoning_tokens": 30953,
+    "assistant_messages": 21,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 26,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "error": "FileNotFoundError: benchmark/runs/deepseek-v4-flash-0731-pi/workspace/solution.py does not exist \u2014 the agent produced no solution.py",
+  "traceback": "Traceback (most recent call last):\n  File \"/Users/andreas.plesner/code/AgenticOptimisation/benchmark/verifier/verify.py\", line 505, in main\n    raise FileNotFoundError(f\"{args.solution} does not exist \u2014 \"\n                            \"the agent produced no solution.py\")\nFileNotFoundError: benchmark/runs/deepseek-v4-flash-0731-pi/workspace/solution.py does not exist \u2014 the agent produced no solution.py\n"
+}

@@ -1,0 +1,210 @@
+{
+  "run": "gpt-5-6-luna-openai__permutation-test",
+  "task": "permutation-test",
+  "timestamp": "2026-08-09T11:18:00+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 3.1917,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 11207,
+    "input_tokens": 96,
+    "cache_creation_input_tokens": 45466,
+    "cache_read_input_tokens": 833403,
+    "total_cost_usd": 0.20751079999999997,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 11207,
+    "reasoning_seconds": 200.4,
+    "tool_seconds": 18.3,
+    "reasoning_fraction": 0.916,
+    "reasoning_tokens": 5824,
+    "assistant_messages": 32,
+    "stop_reason": "completed",
+    "tool_calls": 31,
+    "wall_seconds": 220.1,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass PermutationTestResult:\n    statistic: object\n    pvalue: object\n    null_distribution: np.ndarray\n\n\ndef permutation_test(data, statistic, *, n_resamples=9999,\n                     alternative='two-sided', rng=None):\n    \"\"\"Fast, in-scope independent two-sample permutation test.\"\"\"\n    x, y = data\n    x = np.asarray(x)\n    y = np.asarray(y)\n    n1 = x.shape[-1]\n    n = n1 + y.shape[-1]\n    observed = statistic(x, y, axis=-1)\n\n    # Generator.permuted applies the same shuffle kernel independently to\n    # each row.  In particular, for a Generator this consumes exactly the\n    # same random stream as calling rng.permutation(n) once per row, while\n    # avoiding the Python-level loop in the pinned implementation.\n    pooled = np.concatenate((x, y), axis=-1)\n    indices = np.tile(np.arange(n), (n_resamples, 1))\n    indices = rng.permuted(indices, axis=-1)\n    permuted = pooled[indices]\n    null_distribution = statistic(permuted[..., :n1], permuted[..., n1:], axis=-1)\n    null_distribution = np.asarray(null_distribution)\n\n    adjustment = 1\n    observed_arr = np.asarray(observed)\n    if np.issubdtype(observed_arr.dtype, np.floating):\n        gamma = np.abs(100 * np.finfo(observed_arr.dtype).eps * observed_arr)\n    else:\n        gamma = 0\n\n    # SciPy casts the count to the result dtype of the input samples before\n    # dividing.  This matters for float32 inputs (and hence for bit-exact\n    # p-values), rather than relying on NumPy's default float64 division.\n    result_dtype = np.result_type(x.dtype, y.dtype)\n    less = (np.asarray(np.count_nonzero(\n        null_distribution <= observed_arr + gamma, axis=0) + adjustment,\n        dtype=result_dtype) / np.asarray(n_resamples + adjustment,\n                                         dtype=result_dtype))\n    greater = (np.asarray(np.count_nonzero(\n        null_distribution >= observed_arr - gamma, axis=0) + adjustment,\n        dtype=result_dtype) / np.asarray(n_resamples + adjustment,\n                                         dtype=result_dtype))\n    if alternative == 'less':\n        pvalue = less\n    elif alternative == 'greater':\n        pvalue = greater\n    elif alternative == 'two-sided':\n        pvalue = np.minimum(less, greater) * 2\n    else:\n        raise ValueError(\"`alternative` must be one of 'two-sided', 'less', 'greater'\")\n    pvalue = np.clip(pvalue, 0., 1.)\n    pvalue = np.where(np.isnan(observed_arr), np.nan, pvalue)\n    return PermutationTestResult(observed, pvalue, null_distribution)\n",
+  "solution_sha256": "977fe2c463000d927fc9345bc17598a2a9ff308467ca73d0ad3aa58e9c67cee7",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned null_distribution/statistic/pvalue on a basic case",
+      "ok": true
+    },
+    {
+      "name": "does not mutate its inputs",
+      "ok": true
+    },
+    {
+      "name": "deterministic given identically-seeded fresh Generators",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small m=6 n=7, mean-diff, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=n=10, mean-diff, less",
+      "ok": true
+    },
+    {
+      "label": "m=12 n=15, median-diff, greater",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=18, var-ratio, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=30 n=25, mean-diff, two-sided, different seed",
+      "ok": true
+    },
+    {
+      "label": "m=n=15, mean-diff, n_resamples=1 (edge case)",
+      "ok": true
+    },
+    {
+      "label": "highly unequal m=8 n=40, median-diff, less",
+      "ok": true
+    },
+    {
+      "label": "discrete tie-heavy data, mean-diff, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=n=50, mean-diff, larger n_resamples=8000",
+      "ok": true
+    },
+    {
+      "label": "tiny m=5 n=6, var-ratio, two-sided",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=n=30, n_resamples=50000",
+      "nx": 30,
+      "ny": 30,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 9,
+      "reps_orig": 2,
+      "t_original_ms_mean": 335.1352,
+      "t_original_ms_std": 2.0908,
+      "t_solution_ms_mean": 59.3262,
+      "t_solution_ms_std": 0.0191,
+      "speedup": 5.649
+    },
+    {
+      "label": "m=n=50, n_resamples=50000",
+      "nx": 50,
+      "ny": 50,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 2,
+      "t_original_ms_mean": 379.7643,
+      "t_original_ms_std": 3.2778,
+      "t_solution_ms_mean": 109.5345,
+      "t_solution_ms_std": 0.2999,
+      "speedup": 3.4671
+    },
+    {
+      "label": "m=n=50, n_resamples=100000",
+      "nx": 50,
+      "ny": 50,
+      "n_resamples": 100000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 767.1338,
+      "t_original_ms_std": 13.9143,
+      "t_solution_ms_mean": 221.7092,
+      "t_solution_ms_std": 0.0619,
+      "speedup": 3.4601
+    },
+    {
+      "label": "m=n=100, n_resamples=50000",
+      "nx": 100,
+      "ny": 100,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 516.1343,
+      "t_original_ms_std": 16.7309,
+      "t_solution_ms_mean": 233.0356,
+      "t_solution_ms_std": 0.0082,
+      "speedup": 2.2148
+    },
+    {
+      "label": "m=n=100, n_resamples=100000",
+      "nx": 100,
+      "ny": 100,
+      "n_resamples": 100000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1023.8967,
+      "t_original_ms_std": 11.204,
+      "t_solution_ms_mean": 464.0015,
+      "t_solution_ms_std": 0.3332,
+      "speedup": 2.2067
+    },
+    {
+      "label": "large-sample-few-resamples-guard (m=n=1500, n_resamples=2000)",
+      "nx": 1500,
+      "ny": 1500,
+      "n_resamples": 2000,
+      "scored": false,
+      "reps": 5,
+      "reps_orig": 4,
+      "t_original_ms_mean": 131.7102,
+      "t_original_ms_std": 0.1903,
+      "t_solution_ms_mean": 116.4127,
+      "t_solution_ms_std": 0.1197,
+      "speedup": 1.1314
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167069",
+    "array_job_id": "2167017",
+    "array_task_id": "24",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 36,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

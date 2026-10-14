@@ -1,0 +1,319 @@
+{
+  "run": "gpt-5-6-luna-openai__factorial",
+  "task": "factorial",
+  "timestamp": "2026-08-09T10:43:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 0.9595,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 11472,
+    "input_tokens": 57,
+    "cache_creation_input_tokens": 24901,
+    "cache_read_input_tokens": 302722,
+    "total_cost_usd": 0.13028745,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 11472,
+    "reasoning_seconds": 144.9,
+    "tool_seconds": 2.9,
+    "reasoning_fraction": 0.98,
+    "reasoning_tokens": 5547,
+    "assistant_messages": 19,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 19,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import math\n\nimport numpy as np\nfrom scipy.special import gamma\n\n\n# These are the limits used by scipy.special's exact factorial array path.\n# 20! is the largest factorial which fits in signed int64.\n_INT64_FACTORIAL_LIMIT = 20\n_INT32_FACTORIAL_LIMIT = 12\n\n\ndef _is_subdtype(dtype, kinds):\n    if not isinstance(kinds, (list, tuple)):\n        kinds = (kinds,)\n    mapping = {\n        \"i\": np.integer,\n        \"f\": np.floating,\n        \"c\": np.complexfloating,\n    }\n    return any(np.issubdtype(dtype, mapping.get(kind, kind)) for kind in kinds)\n\n\ndef _range_prod(lo, hi):\n    \"\"\"Return lo * ... * hi, using the same integer arithmetic as factorial.\"\"\"\n    if lo == 1:\n        return math.factorial(hi)\n    if lo > hi:\n        return hi\n    # math.prod is not available on all Python versions supported by scipy;\n    # factorial is also faster for the common first range.\n    result = 1\n    for value in range(lo, hi + 1):\n        result *= value\n    return result\n\n\ndef _exact_array(n):\n    \"\"\"Compute exact factorials while retaining n's shape (including 0-d).\"\"\"\n    unique = np.unique(n)\n    largest = unique[-1]\n\n    if largest > _INT64_FACTORIAL_LIMIT:\n        dtype = object\n    elif largest > _INT32_FACTORIAL_LIMIT:\n        dtype = np.dtype(\"int64\")\n    else:\n        # This is deliberately ``long``, rather than always int64: it is\n        # what the reference implementation uses on platforms where long is\n        # narrower than int64.\n        dtype = np.dtype(\"long\")\n\n    out = np.empty(n.shape, dtype=dtype)\n    out_flat = out.reshape(-1)\n    n_flat = n.reshape(-1)\n\n    # For the overwhelmingly common small-integer case, direct indexing is\n    # both simpler and substantially faster than one boolean scatter per\n    # distinct input value.  Negative values are handled separately since\n    # they cannot be used as lookup indices.\n    if largest <= _INT64_FACTORIAL_LIMIT:\n        lookup = np.asarray([math.factorial(i) for i in range(21)], dtype=dtype)\n        nonnegative = n_flat >= 0\n        out_flat[~nonnegative] = 0\n        if np.any(nonnegative):\n            indices = n_flat[nonnegative].astype(np.intp, copy=False)\n            out_flat[nonnegative] = lookup[indices]\n        return out\n\n    # For object output, use unique values and inverse indices.  This computes\n    # each distinct factorial once and scatters in one operation, unlike the\n    # pinned implementation's full-array comparison for every distinct value.\n    unique, inverse = np.unique(n, return_inverse=True)\n    values = []\n    for value in unique:\n        value = int(value)\n        if value < 0:\n            values.append(0)\n        elif value < 2:\n            values.append(1)\n        else:\n            values.append(math.factorial(value))\n    out_flat[:] = np.asarray(values, dtype=object)[inverse.reshape(-1)]\n    return out\n\n\ndef _gamma1p(value):\n    \"\"\"gamma(value + 1), with the reference implementation's -1 fixup.\"\"\"\n    result = gamma(value + 1)\n    if isinstance(value, np.ndarray):\n        if not np.issubdtype(value.dtype, np.complexfloating):\n            # gamma(0) is inf, while factorial(-1) is defined as NaN in the\n            # complex extension.  Keep the ndarray result an ndarray.\n            result = np.array(result, copy=True)\n            result[value == -1] = np.nan\n        return result\n    if not np.issubdtype(type(value), np.complexfloating):\n        if np.isinf(result) and value == -1:\n            return np.float64(\"nan\")\n    return result\n\n\ndef _approx_array(n, extend):\n    if extend == \"complex\":\n        # np.array is intentional: gamma turns a 0-d ndarray into a scalar.\n        return np.array(_gamma1p(n))\n\n    # The zero extension is zero for negative values, but NaNs remain NaN.\n    # Work on flattened views so this also has the right behavior for 0-d\n    # arrays without turning them into scalar results.\n    result = np.zeros(n.shape, dtype=float)\n    result_flat = result.reshape(-1)\n    n_flat = n.reshape(-1)\n    nan_values = np.isnan(n_flat)\n    result_flat[nan_values] = np.nan\n    nonnegative = n_flat >= 0\n    if np.any(nonnegative):\n        result_flat[nonnegative] = gamma(n_flat[nonnegative] + 1)\n    return result\n\n\ndef _unsupported(message, dtype):\n    raise ValueError(message.format(dtype=dtype))\n\n\ndef factorial(n, exact=False, extend=\"zero\"):\n    \"\"\"Return the factorial of a scalar or array of numbers.\"\"\"\n    if extend not in (\"zero\", \"complex\"):\n        raise ValueError(\n            \"argument `extend` must be either 'zero' or 'complex'\"\n        )\n    if exact and extend == \"complex\":\n        raise ValueError(\"Incompatible options: `exact=True` and `extend='complex'\")\n\n    msg_unsup = \"Unsupported data type for `n` in factorial: {dtype}\"\n    msg_needs_complex = (\n        \"In order to use non-integer arguments, you must opt into this by passing \"\n        \"`extend='complex'`.\"\n    )\n    msg_exact = \"`exact=True` only supports integers, cannot use data type {dtype}\"\n\n    # scipy intentionally distinguishes ndarray scalars from NumPy/Python\n    # scalar objects.  In particular, a 0-d ndarray follows the array path.\n    if np.ndim(n) == 0 and not isinstance(n, np.ndarray):\n        n_type = type(n)\n        if not _is_subdtype(n_type, (\"i\", \"f\", \"c\")) and n is not None:\n            _unsupported(msg_unsup, n_type)\n        if _is_subdtype(n_type, \"c\") and extend != \"complex\":\n            raise ValueError(msg_needs_complex)\n\n        if n is None or np.isnan(n):\n            if extend == \"complex\" and _is_subdtype(n_type, \"c\"):\n                return np.complex128(\"nan+nanj\")\n            return np.float64(\"nan\")\n        if extend == \"zero\" and n < 0:\n            return 0 if exact else np.float64(0)\n        if n in {0, 1}:\n            return 1 if exact else np.float64(1)\n        if exact and _is_subdtype(n_type, \"i\"):\n            return _range_prod(1, int(n))\n        if exact:\n            _unsupported(msg_exact, n_type)\n        return _gamma1p(n)\n\n    n = np.asarray(n)\n    if not _is_subdtype(n.dtype, (\"i\", \"f\", \"c\")):\n        _unsupported(msg_unsup, n.dtype)\n    if _is_subdtype(n.dtype, \"c\") and extend != \"complex\":\n        raise ValueError(msg_needs_complex)\n    if exact and _is_subdtype(n.dtype, \"f\"):\n        _unsupported(msg_exact, n.dtype)\n\n    if n.size == 0:\n        return n\n    if exact:\n        return _exact_array(n)\n    return _approx_array(n, extend)\n",
+  "solution_sha256": "1d7e470e7fe52ae957eeec57910f55e85384f182dc41f49ccb3f387b3279d1cf",
+  "warnings": [],
+  "interface": [
+    {
+      "name": "does not delegate to installed target",
+      "ok": true
+    },
+    {
+      "name": "scalar int, exact=True matches original and math.factorial",
+      "ok": true
+    },
+    {
+      "name": "scalar int, exact=False (gamma approximation) matches original",
+      "ok": true
+    },
+    {
+      "name": "negative scalar returns 0 under extend='zero'",
+      "ok": true
+    },
+    {
+      "name": "NaN scalar returns NaN (also under exact=True)",
+      "ok": true
+    },
+    {
+      "name": "negative non-integer scalar under extend='zero'",
+      "ok": true
+    },
+    {
+      "name": "exact=True with float scalar raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "exact=True with float array raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "exact=True with NaN-containing array raises ValueError (differs from scalar)",
+      "ok": true
+    },
+    {
+      "name": "complex input requires extend='complex'",
+      "ok": true
+    },
+    {
+      "name": "extend='complex' matches original for complex input",
+      "ok": true
+    },
+    {
+      "name": "exact=True with extend='complex' raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "invalid `extend` value raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "0-d array input returns 0-d array output (not a scalar)",
+      "ok": true
+    },
+    {
+      "name": "empty integer array returns empty array (both exact modes)",
+      "ok": true
+    },
+    {
+      "name": "exact=True with default-dtype empty array raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "boolean scalar input raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "exact array dtype switches to object across the int64 overflow threshold",
+      "ok": true
+    },
+    {
+      "name": "does not mutate input array",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "size": 8,
+      "n_unique": 8,
+      "exact": true,
+      "label": "tiny-all-unique-exact",
+      "ok": true
+    },
+    {
+      "size": 64,
+      "n_unique": 4,
+      "exact": true,
+      "label": "small-heavy-dup-negzero-exact",
+      "ok": true
+    },
+    {
+      "size": 600,
+      "n_unique": 60,
+      "exact": true,
+      "label": "medium-dense-exact",
+      "ok": true
+    },
+    {
+      "size": 2000,
+      "n_unique": 15,
+      "exact": true,
+      "label": "medium-heavy-dup-negzero-exact",
+      "ok": true
+    },
+    {
+      "size": 2000,
+      "n_unique": 40,
+      "exact": true,
+      "label": "medium-dense-object-dtype-exact",
+      "ok": true
+    },
+    {
+      "size": 600,
+      "n_unique": null,
+      "exact": false,
+      "label": "medium-approx-negzero",
+      "ok": true
+    },
+    {
+      "size": 2000,
+      "n_unique": null,
+      "exact": false,
+      "label": "medium-approx-dense",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "dim": 3000,
+      "kappa": 3000,
+      "size": 3000,
+      "n_unique": 3000,
+      "exact": true,
+      "label": "dense-unique-small-exact",
+      "reps": 6,
+      "reps_orig": 77,
+      "t_original_ms_mean": 26.273,
+      "t_original_ms_std": 0.0139,
+      "t_solution_ms_mean": 362.0694,
+      "t_solution_ms_std": 1.0787,
+      "orig_Msamples_per_s": 0.1142,
+      "sol_Msamples_per_s": 0.0083,
+      "speedup": 0.0726,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    },
+    {
+      "dim": 25,
+      "kappa": 300000,
+      "size": 300000,
+      "n_unique": 25,
+      "exact": true,
+      "label": "heavy-dup-medium-exact",
+      "reps": 76,
+      "reps_orig": 137,
+      "t_original_ms_mean": 14.3571,
+      "t_original_ms_std": 0.0147,
+      "t_solution_ms_mean": 24.6523,
+      "t_solution_ms_std": 0.0083,
+      "orig_Msamples_per_s": 20.8956,
+      "sol_Msamples_per_s": 12.1693,
+      "speedup": 0.5824,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    },
+    {
+      "dim": 2000,
+      "kappa": 300000,
+      "size": 300000,
+      "n_unique": 2000,
+      "exact": true,
+      "label": "dense-medium-exact",
+      "reps": 14,
+      "reps_orig": 6,
+      "t_original_ms_mean": 337.6892,
+      "t_original_ms_std": 0.4117,
+      "t_solution_ms_mean": 146.2132,
+      "t_solution_ms_std": 0.2389,
+      "orig_Msamples_per_s": 0.8884,
+      "sol_Msamples_per_s": 2.0518,
+      "speedup": 2.3096,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    },
+    {
+      "dim": 25,
+      "kappa": 3000000,
+      "size": 3000000,
+      "n_unique": 25,
+      "exact": true,
+      "label": "heavy-dup-large-exact",
+      "reps": 7,
+      "reps_orig": 9,
+      "t_original_ms_mean": 221.778,
+      "t_original_ms_std": 0.1371,
+      "t_solution_ms_mean": 327.5292,
+      "t_solution_ms_std": 0.4001,
+      "orig_Msamples_per_s": 13.527,
+      "sol_Msamples_per_s": 9.1595,
+      "speedup": 0.6771,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    },
+    {
+      "dim": 2000,
+      "kappa": 3000000,
+      "size": 3000000,
+      "n_unique": 2000,
+      "exact": true,
+      "label": "dense-large-exact",
+      "reps": 4,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4310.0102,
+      "t_original_ms_std": 3.1002,
+      "t_solution_ms_mean": 512.7052,
+      "t_solution_ms_std": 0.2152,
+      "orig_Msamples_per_s": 0.6961,
+      "sol_Msamples_per_s": 5.8513,
+      "speedup": 8.4064,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    },
+    {
+      "dim": -1,
+      "kappa": 300000,
+      "size": 300000,
+      "n_unique": null,
+      "exact": false,
+      "label": "approx-medium-default",
+      "reps": 266,
+      "reps_orig": 233,
+      "t_original_ms_mean": 8.6273,
+      "t_original_ms_std": 0.0036,
+      "t_solution_ms_mean": 7.4606,
+      "t_solution_ms_std": 0.0203,
+      "orig_Msamples_per_s": 34.7735,
+      "sol_Msamples_per_s": 40.2111,
+      "speedup": 1.1564,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    },
+    {
+      "dim": -1,
+      "kappa": 3000000,
+      "size": 3000000,
+      "n_unique": null,
+      "exact": false,
+      "label": "approx-large-default",
+      "reps": 20,
+      "reps_orig": 17,
+      "t_original_ms_mean": 120.565,
+      "t_original_ms_std": 0.0331,
+      "t_solution_ms_mean": 103.5086,
+      "t_solution_ms_std": 0.0491,
+      "orig_Msamples_per_s": 24.8829,
+      "sol_Msamples_per_s": 28.9831,
+      "speedup": 1.1648,
+      "note": "throughput = array elements/s (scipy.special.factorial)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167027",
+    "array_job_id": "2167017",
+    "array_task_id": "7",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 108,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

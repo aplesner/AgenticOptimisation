@@ -1,0 +1,233 @@
+{
+  "run": "glm-5-2__find-peaks-cwt",
+  "task": "find-peaks-cwt",
+  "timestamp": "2026-08-09T18:18:57+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 0.9998,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19469,
+    "input_tokens": 38873,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 593728,
+    "total_cost_usd": 0.16165583892,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19469,
+    "reasoning_seconds": 559.4,
+    "tool_seconds": 39.2,
+    "reasoning_fraction": 0.935,
+    "reasoning_tokens": 11862,
+    "assistant_messages": 22,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 22,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of scipy.signal.find_peaks_cwt.\"\"\"\nimport numpy as np\n\nfrom scipy.signal._wavelets import _cwt, _ricker\nfrom scipy.stats import scoreatpercentile\n\n\ndef _boolrelextrema(data, comparator, axis=0, order=1, mode='clip'):\n    if (int(order) != order) or (order < 1):\n        raise ValueError('Order must be an int >= 1')\n\n    datalen = data.shape[axis]\n    locs = np.arange(0, datalen)\n\n    results = np.ones(data.shape, dtype=bool)\n    main = data.take(locs, axis=axis, mode=mode)\n    for shift in range(1, order + 1):\n        plus = data.take(locs + shift, axis=axis, mode=mode)\n        minus = data.take(locs - shift, axis=axis, mode=mode)\n        results &= comparator(main, plus)\n        results &= comparator(main, minus)\n        if ~results.any():\n            return results\n    return results\n\n\ndef _identify_ridge_lines(matr, max_distances, gap_thresh):\n    if len(max_distances) < matr.shape[0]:\n        raise ValueError('Max_distances must have at least as many rows '\n                         'as matr')\n\n    all_max_cols = _boolrelextrema(matr, np.greater, axis=1, order=1)\n    has_relmax = np.nonzero(all_max_cols.any(axis=1))[0]\n    if len(has_relmax) == 0:\n        return []\n    start_row = has_relmax[-1]\n    ridge_lines = [[[start_row],\n                   [col],\n                   0] for col in np.nonzero(all_max_cols[start_row])[0]]\n    final_lines = []\n    rows = np.arange(start_row - 1, -1, -1)\n    cols = np.arange(0, matr.shape[1])\n    for row in rows:\n        this_max_cols = cols[all_max_cols[row]]\n\n        for line in ridge_lines:\n            line[2] += 1\n\n        prev_ridge_cols = np.array([line[1][-1] for line in ridge_lines])\n        for ind, col in enumerate(this_max_cols):\n            line = None\n            if len(prev_ridge_cols) > 0:\n                diffs = np.abs(col - prev_ridge_cols)\n                closest = np.argmin(diffs)\n                if diffs[closest] <= max_distances[row]:\n                    line = ridge_lines[closest]\n            if line is not None:\n                line[1].append(col)\n                line[0].append(row)\n                line[2] = 0\n            else:\n                new_line = [[row],\n                            [col],\n                            0]\n                ridge_lines.append(new_line)\n\n        for ind in range(len(ridge_lines) - 1, -1, -1):\n            line = ridge_lines[ind]\n            if line[2] > gap_thresh:\n                final_lines.append(line)\n                del ridge_lines[ind]\n\n    out_lines = []\n    for line in (final_lines + ridge_lines):\n        sortargs = np.argsort(line[0])\n        rows = np.array(line[0])[sortargs]\n        cols = np.array(line[1])[sortargs]\n        out_lines.append([rows, cols])\n\n    return out_lines\n\n\ndef _filter_ridge_lines(cwt, ridge_lines, window_size=None, min_length=None,\n                        min_snr=1, noise_perc=10):\n    num_points = cwt.shape[1]\n    if min_length is None:\n        min_length = np.ceil(cwt.shape[0] / 4)\n    if window_size is None:\n        window_size = np.ceil(num_points / 20)\n\n    window_size = int(window_size)\n    hf_window, odd = divmod(window_size, 2)\n\n    # Filter based on SNR\n    row_one = cwt[0, :]\n    noises = np.empty_like(row_one)\n    for ind, val in enumerate(row_one):\n        window_start = max(ind - hf_window, 0)\n        window_end = min(ind + hf_window + odd, num_points)\n        noises[ind] = scoreatpercentile(row_one[window_start:window_end],\n                                        per=noise_perc)\n\n    def filt_func(line):\n        if len(line[0]) < min_length:\n            return False\n        snr = abs(cwt[line[0][0], line[1][0]] / noises[line[1][0]])\n        if snr < min_snr:\n            return False\n        return True\n\n    return list(filter(filt_func, ridge_lines))\n\n\ndef find_peaks_cwt(vector, widths, wavelet=None, max_distances=None,\n                   gap_thresh=None, min_length=None,\n                   min_snr=1, noise_perc=10, window_size=None):\n    widths = np.atleast_1d(np.asarray(widths))\n\n    if gap_thresh is None:\n        gap_thresh = np.ceil(widths[0])\n    if max_distances is None:\n        max_distances = widths / 4.0\n    if wavelet is None:\n        wavelet = _ricker\n\n    cwt_dat = _cwt(vector, wavelet, widths)\n    ridge_lines = _identify_ridge_lines(cwt_dat, max_distances, gap_thresh)\n    filtered = _filter_ridge_lines(cwt_dat, ridge_lines, min_length=min_length,\n                                   window_size=window_size, min_snr=min_snr,\n                                   noise_perc=noise_perc)\n    max_locs = np.asarray([x[1][0] for x in filtered])\n    max_locs.sort()\n\n    return max_locs\n",
+  "solution_sha256": "7adb0f2424f0b5cf94801c4357392c8a0b058032f9259a294f2293461e9a18d0",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.find_peaks_cwt",
+      "_filter_ridge_lines",
+      "_identify_ridge_lines",
+      "_boolrelextrema"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: sin(x) over [0,pi), widths=1..9",
+      "ok": true
+    },
+    {
+      "name": "empty-result dtype/shape matches on a flat (no-peak) signal",
+      "ok": true
+    },
+    {
+      "name": "empty input vector raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "accepts a scalar (non-array) `widths` argument",
+      "ok": true
+    },
+    {
+      "name": "respects a caller-supplied `wavelet` callable",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring example: sin(x), widths=1..9",
+      "ok": true
+    },
+    {
+      "label": "flat signal -> empty float64 result",
+      "ok": true
+    },
+    {
+      "label": "n=1 vector -> empty result",
+      "ok": true
+    },
+    {
+      "label": "empty vector raises",
+      "ok": true
+    },
+    {
+      "label": "scalar (non-array) widths",
+      "ok": true
+    },
+    {
+      "label": "custom (non-Ricker) wavelet callable",
+      "ok": true
+    },
+    {
+      "label": "small synthetic signal, n=300",
+      "ok": true
+    },
+    {
+      "label": "mid synthetic signal, n=2000, default kwargs",
+      "ok": true
+    },
+    {
+      "label": "explicit min_snr/noise_perc/window_size/min_length/gap_thresh",
+      "ok": true
+    },
+    {
+      "label": "window_size larger than the whole signal",
+      "ok": true
+    },
+    {
+      "label": "widths not starting at 1 (default gap_thresh)",
+      "ok": true
+    },
+    {
+      "label": "non-integer (float) widths",
+      "ok": true
+    },
+    {
+      "label": "explicit max_distances array",
+      "ok": true
+    },
+    {
+      "label": "larger synthetic safety net, n=6000, default kwargs",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=14000",
+      "n": 14000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 908.8167,
+      "t_original_ms_std": 1.9047,
+      "t_solution_ms_mean": 910.3452,
+      "t_solution_ms_std": 1.792,
+      "speedup": 0.9983
+    },
+    {
+      "label": "n=18000",
+      "n": 18000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1320.117,
+      "t_original_ms_std": 2.8807,
+      "t_solution_ms_mean": 1320.3993,
+      "t_solution_ms_std": 2.9904,
+      "speedup": 0.9998
+    },
+    {
+      "label": "n=23000",
+      "n": 23000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1933.5471,
+      "t_original_ms_std": 1.6749,
+      "t_solution_ms_mean": 1932.2238,
+      "t_solution_ms_std": 1.9596,
+      "speedup": 1.0007
+    },
+    {
+      "label": "n=28000",
+      "n": 28000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2673.0677,
+      "t_original_ms_std": 4.0482,
+      "t_solution_ms_mean": 2674.2568,
+      "t_solution_ms_std": 1.7245,
+      "speedup": 0.9996
+    },
+    {
+      "label": "n=34000",
+      "n": 34000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3718.8234,
+      "t_original_ms_std": 3.9235,
+      "t_solution_ms_mean": 3716.7203,
+      "t_solution_ms_std": 2.1149,
+      "speedup": 1.0006
+    },
+    {
+      "label": "wide-widths-guard (n=4000, widths=1..999)",
+      "n": 4000,
+      "widths_max": 1000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1174.3844,
+      "t_original_ms_std": 2.7025,
+      "t_solution_ms_mean": 1170.7142,
+      "t_solution_ms_std": 2.0043,
+      "speedup": 1.0031
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167382",
+    "array_job_id": "2167340",
+    "array_task_id": "24",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 123,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

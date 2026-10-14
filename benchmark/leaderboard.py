@@ -2,15 +2,31 @@
 """Render the COMBINED multi-task leaderboard from result JSONs as a
 self-contained HTML page.
 
-Usage: leaderboard.py [results_dir] [out.html]
+Usage: leaderboard.py [results_dir] [out.html] [--suite NAME|t1,t2,...]
   results_dir  directory of *.json results (default: ./results next to this file)
   out.html     output path (default: ../LEADERBOARD.html)
+  --suite      which task set defines the score (default: `present`, the union
+               of tasks found in results_dir). Presets: rvs, wide35, all.
 
-Each result JSON carries a top-level "task" in {rvs,logpdf,pdf,entropy,fit}.
-Results without that field default to task="rvs" (back-compat with the
-original single-task results). Rows are grouped by MODEL IDENTITY so each
-model appears once, with one speedup column per task and a combined
-(geomean-of-per-task-speedups) score.
+Each result JSON carries a top-level task identifier. Results without that
+field default to task="rvs" (back-compat with the original single-task
+results). Rows are grouped by MODEL IDENTITY so each model appears once, with
+one speedup column per task and a combined score.
+
+SCORING (v2). The combined score is the geometric mean over EVERY task in the
+suite, with a task the model did not solve -- no submission at all, or a
+submission that fails correctness -- entering at 1.00x rather than being
+dropped. Dropping them (the v1 behavior) made quitting free and actively
+rewarded it: on the 35-task wide suite, kimi-k3 scored 20.69x over the 20 tasks
+it solved while luna scored 9.54x over 33, yet on the 8 tasks both solved luna
+won 28.65x to 17.81x. 1.00x is what an unsolved task actually delivers -- the
+reference implementation, unimproved. Not 0.0x, which would make the geometric
+mean degenerate. Coverage (solved/total) is reported alongside so the two
+components of the score stay legible.
+
+This only compares like with like when every model was run on the same suite,
+so pick the suite explicitly for a publication table rather than relying on
+`present`, and never merge two suites into one ranking.
 """
 
 import glob
@@ -21,8 +37,31 @@ import os
 import re
 import sys
 
-TASKS = ["rvs", "logpdf", "pdf", "entropy", "fit"]
+TASKS = ["rvs", "logpdf", "pdf", "entropy", "fit", "multinomial-cov",
+         "invpascal", "factorial", "cut-tree", "kmeans2-pp", "lfilter",
+         "find-peaks-cwt", "ndimage-histogram", "expm-multiply",
+         "studentized-range", "norminvgauss-ppf", "pascal", "sparse-expm",
+         "boxcox-normmax", "yeojohnson-normmax",
+         "floater-hormann", "betabinom-ppf",
+         "spalde", "make-smoothing-spline",
+         "cvm-2samp", "permutation-test",
+         "detrend", "unique-roots", "lsim", "dlsim",
+         "stft-forward", "stft-inverse", "mstats-kendalltau", "theilslopes",
+         "loadarff", "quad-vec", "kdtree-sparse-distance", "solid-angles",
+         "legacy-istft", "invhilbert", "lombscargle"]
 TASK_SET = set(TASKS)
+
+# The six rvs-family tasks all target scipy/stats/_multivariate.py and predate
+# the wide-scipy expansion. "wide35" is the 35 tasks outside that family -- the
+# set luna, kimi-k3 and deepseek are run over -- and is the suite the published
+# multi-task table is scored on.
+RVS_FAMILY = ["rvs", "logpdf", "pdf", "entropy", "fit", "multinomial-cov"]
+SUITE_PRESETS = {
+    "rvs": ["rvs"],
+    "rvs-family": RVS_FAMILY,
+    "wide35": [t for t in TASKS if t not in set(RVS_FAMILY)],
+    "all": list(TASKS),
+}
 # Retain these result JSONs for provenance, but omit them from the published
 # leaderboard. CPU-Torch framework overhead makes them a distracting baseline
 # for this NumPy/SciPy optimization task.
@@ -66,10 +105,30 @@ def perf_detail(result):
         return ""
     # Join memory by (dim, kappa): the memory probe size may be capped below the
     # timing size (see MEM_PER_CASE_MAX_OUTPUT_BYTES), so it need not equal r["size"].
+    # Only the rvs-family tasks carry dim/kappa; the wider SciPy tasks describe
+    # their cases with their own keys, so key defensively.
     mem_by_case = {
-        (c["dim"], c["kappa"]): c
+        (c.get("dim"), c.get("kappa")): c
         for c in result.get("memory_per_case", [])
     }
+
+    def case_cells(r):
+        """Return the two leading table cells describing this perf case.
+
+        rvs-family results have `dim` and `kappa`. The wider SciPy tasks
+        (invpascal, factorial, cut-tree, kmeans2-pp, lfilter) each have their
+        own shape keys, so fall back to a human label plus the most
+        task-relevant scalar we can find."""
+        if "dim" in r and "kappa" in r:
+            return str(r["dim"]), str(r["kappa"])
+        label = r.get("label") or r.get("case") or r.get("kind") or "&mdash;"
+        detail_keys = ("n", "k", "size", "nslices", "n_unique", "kind",
+                       "method", "structure", "cut", "exact", "axis")
+        detail = ", ".join(
+            f"{k}={r[k]}" for k in detail_keys
+            if k in r and r[k] is not None and k != "label"
+        )
+        return esc(str(label)), (esc(detail) if detail else "&mdash;")
 
     def mb(entry, key):
         return entry.get(key) if isinstance(entry, dict) else None
@@ -80,7 +139,7 @@ def perf_detail(result):
     rows = ""
     notes = []
     for r in perf:
-        m = mem_by_case.get((r["dim"], r["kappa"]))
+        m = mem_by_case.get((r.get("dim"), r.get("kappa")))
         mem_size = m.get("size") if m else None
         o_delta = mb(m["original"], "call_delta_mb") if m else None
         s_delta = mb(m["solution"], "call_delta_mb") if m else None
@@ -123,9 +182,12 @@ def perf_detail(result):
             notes.append(f"<sup>{idx}</sup> {' &mdash; '.join(bits)}")
             marker = f"<sup>{idx}</sup>"
 
+        c1, c2 = case_cells(r)
+        size = r.get("size")
+        size_cell = f"{size:,}" if isinstance(size, int) else "&mdash;"
         rows += (
-            f"<tr><td>{r['dim']}{marker}</td><td>{r['kappa']}</td>"
-            f"<td>{regime_cell}</td><td>{r['size']:,}</td>"
+            f"<tr><td>{c1}{marker}</td><td>{c2}</td>"
+            f"<td>{regime_cell}</td><td>{size_cell}</td>"
             f"<td>{num(reps, 'd')}</td>"
             f"<td class='sub'>{_ms_cell(r, 't_original_ms')}</td>"
             f"<td class='sub'>{_ms_cell(r, 't_solution_ms')}</td>"
@@ -312,7 +374,7 @@ _TASK_SUFFIX_RE = re.compile(r"__(?:" + "|".join(TASKS) + r")$")
 
 
 def normalize_task(result):
-    """Result's task, defaulting missing/unknown values to 'rvs' (back-compat)."""
+    """Return a supported task, defaulting missing/unknown values to RVS."""
     task = result.get("task")
     if task in TASK_SET:
         return task
@@ -336,14 +398,40 @@ def identity_of(result):
     return ("run", stripped)
 
 
-def group_results(rows):
-    """Group flat result rows by model identity. Returns a list of group
-    dicts: {identity, label(model,harness,effort), tasks: {task: result},
-    combined: float|None}."""
+def task_score(result):
+    """The speedup a result contributes to the combined geomean.
+
+    A task the model did not solve contributes 1.00x -- the reference
+    implementation, unimproved -- which is what it actually delivered. That
+    covers all three ways of not solving it: no submission (result is None),
+    a submission that fails correctness, and a submission that is correct but
+    whose score could not be measured. See the module docstring for why these
+    are imputed rather than dropped.
+    """
+    if result is None:
+        return 1.0
+    if not result.get("correct"):
+        return 1.0
+    score = result.get("score_geomean_speedup")
+    return 1.0 if score is None else score
+
+
+def group_results(rows, suite):
+    """Group flat result rows by model identity and score them over `suite`.
+
+    Returns a list of group dicts: {identity, label(model,harness,effort),
+    tasks: {task: result}, combined: float, n_solved: int, n_total: int}.
+    `combined` spans the whole suite, so it is never None -- a model that
+    solved nothing scores 1.00x at 0/N coverage rather than dropping out of
+    the table.
+    """
+    suite_set = set(suite)
     groups = {}
     order = {}
     for idx, r in enumerate(rows):
         task = normalize_task(r)
+        if task not in suite_set:
+            continue
         ident = identity_of(r)
         g = groups.setdefault(ident, {"identity": ident, "tasks": {}})
         order.setdefault(ident, idx)
@@ -360,23 +448,28 @@ def group_results(rows):
             harness, effort = None, None
         g["label"] = {"model": model, "harness": harness, "reasoning_effort": effort}
 
-        vals = [
-            r["score_geomean_speedup"]
-            for r in g["tasks"].values()
-            if r.get("correct") and r.get("score_geomean_speedup") is not None
-        ]
-        g["combined"] = (
-            math.exp(sum(math.log(v) for v in vals) / len(vals)) if vals else None
+        vals = [task_score(g["tasks"].get(t)) for t in suite]
+        g["combined"] = math.exp(sum(math.log(v) for v in vals) / len(vals))
+        g["n_total"] = len(suite)
+        g["n_solved"] = sum(
+            1 for t in suite
+            if (g["tasks"].get(t) or {}).get("correct")
+            and (g["tasks"].get(t) or {}).get("score_geomean_speedup") is not None
         )
-        g["any_correct"] = any(r.get("correct") for r in g["tasks"].values())
+        # Retained for the rvs-only publication view, where a model with no
+        # correct submission at all is sorted to the bottom rather than
+        # interleaved among the 1.00x rows.
+        g["any_correct"] = g["n_solved"] > 0
         g["_order"] = order[ident]
         out.append(g)
     return out
 
 
 def task_speedup_cell(result):
+    # "none" rather than an em-dash: no submission is a result, not a gap, and
+    # it scores the same 1.00x as a submission that failed correctness.
     if result is None:
-        return "&mdash;"
+        return "<span class='score bad'>none</span>"
     correct = result.get("correct", False)
     score = result.get("score_geomean_speedup")
     invalid = result.get("score_geomean_speedup_invalid")
@@ -414,13 +507,14 @@ def task_detail_block(task, result):
     </div>"""
 
 
-def render(groups):
-    # Show only tasks that actually exist in this result set. This keeps an
-    # RVS-only publication focused while preserving the combined renderer for
-    # future multi-task datasets.
-    active_tasks = [t for t in TASKS if any(t in g["tasks"] for g in groups)] or ["rvs"]
+def render(groups, suite):
+    # Every suite task gets a column whether or not anyone attempted it: an
+    # unattempted task is part of the score, so hiding it would hide the
+    # difference between the models.
+    active_tasks = list(suite) or ["rvs"]
     show_combined = len(active_tasks) > 1
-    ncols = 2 + len(active_tasks) + int(show_combined)  # rank, model, tasks, optional combined
+    # rank, model, coverage, tasks, optional combined
+    ncols = 3 + len(active_tasks) + int(show_combined)
     body = []
     for i, g in enumerate(groups, 1):
         label = g["label"]
@@ -434,14 +528,20 @@ def render(groups):
         task_cells = "".join(
             f"<td class='num'>{task_speedup_cell(tasks.get(t))}</td>" for t in active_tasks
         )
-        combined_cell = ((f"<td class='num'><span class='score good'>{combined:.2f}&times;</span></td>"
-                          if combined is not None else "<td class='num'>&mdash;</td>")
+        combined_cell = (f"<td class='num'><span class='score good'>{combined:.2f}&times;</span></td>"
                          if show_combined else "")
+
+        # Coverage sits immediately left of the task columns so a high combined
+        # score can never be read without the denominator that produced it.
+        frac = g["n_solved"] / g["n_total"] if g["n_total"] else 0.0
+        cov_cell = (f"<td class='num cov'>{g['n_solved']}/{g['n_total']}"
+                    f"<br><span class='sub'>{frac * 100:.0f}%</span></td>")
 
         summary = f"""
         <tr class="summary" onclick="this.nextElementSibling.classList.toggle('open')">
           <td class="rank">{i}</td>
           <td class="run"><span class="disc">▶</span> {esc(model_name)}{sub}</td>
+          {cov_cell}
           {task_cells}
           {combined_cell}
         </tr>"""
@@ -458,25 +558,31 @@ def render(groups):
 
     task_headers = "".join(f"<th>{esc(t)}</th>" for t in active_tasks)
     combined_header = "<th>combined</th>" if show_combined else ""
-    header_row = f"<th>#</th><th>model</th>{task_headers}{combined_header}"
+    header_row = (f"<th>#</th><th>model</th><th>solved</th>"
+                  f"{task_headers}{combined_header}")
     rvs_only = active_tasks == ["rvs"]
-    page_title = "vMF RVS optimization — leaderboard" if rvs_only else "vMF optimization — combined leaderboard"
-    heading = "von Mises–Fisher RVS optimization — leaderboard" if rvs_only else "von Mises–Fisher optimization — combined leaderboard"
+    page_title = "vMF RVS optimization — leaderboard" if rvs_only else "SciPy optimization — combined leaderboard"
+    heading = "von Mises–Fisher RVS optimization — leaderboard" if rvs_only else "SciPy optimization — combined leaderboard"
     if rvs_only:
         lede = ("Each row is one <code>scipy.stats.vonmises_fisher.rvs</code> submission. "
                 "Speedup is the geometric mean of throughput ratios across the dimension grid and "
                 "is valid only when every interface and statistical check passes. Click a row for "
                 "correctness, performance, memory, agent metadata, and source details.")
     else:
-        lede = ("One row per model. Each task column shows geometric-mean throughput speedup versus "
-                "the original SciPy implementation. The combined column is the geometric mean of "
-                "available, correct task scores. Click a row for per-task details.")
+        lede = (f"One row per model, scored over the same {len(active_tasks)}-task suite. Each task "
+                "column shows geometric-mean throughput speedup versus the original SciPy "
+                "implementation. The combined column is the geometric mean across <em>every</em> "
+                "suite task: a task the model did not solve &mdash; no submission, or one that "
+                "fails correctness &mdash; counts as 1.00&times;, since that is what it delivered. "
+                "The solved column is the coverage behind each score. Click a row for per-task "
+                "details.")
 
     footer = ("Generated by <code>benchmark/leaderboard.py</code>. RVS-only publication dataset; "
               "rows are sorted by valid geometric-mean speedup."
               if rvs_only else
               "Generated by <code>benchmark/leaderboard.py</code>. Rows are grouped by model identity "
-              "and sorted by valid combined score.")
+              "and sorted by combined score over the full suite, with unsolved tasks at 1.00&times;. "
+              "Comparable only across models run on the same suite, prompts and measurement regime.")
     return (TEMPLATE
             .replace("__ROWS__", "\n".join(body))
             .replace("__HEADER__", header_row)
@@ -527,6 +633,7 @@ TEMPLATE = """<!doctype html>
   .run { font-weight: 600; white-space: nowrap; }
   .disc { display: inline-block; color: var(--muted); font-size: .7rem; transition: transform .15s; }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cov { color: var(--muted); font-weight: 600; }
   .score { font-weight: 700; }
   .score.good { color: var(--good); }
   .score.bad { color: var(--bad); }
@@ -590,10 +697,51 @@ __ROWS__
 """
 
 
+def resolve_suite(spec, rows):
+    """Turn a --suite spec into an ordered task list.
+
+    `present` (the default) keeps the historical behavior of inferring the
+    suite from whatever is in results_dir. That is fine for a quick look but
+    wrong for publication: it silently redefines the denominator every time a
+    result is added, so pass an explicit suite for a published table.
+    """
+    if spec == "present":
+        found = {normalize_task(r) for r in rows}
+        return [t for t in TASKS if t in found] or ["rvs"]
+    if spec in SUITE_PRESETS:
+        return list(SUITE_PRESETS[spec])
+    tasks = [t.strip() for t in spec.split(",") if t.strip()]
+    unknown = [t for t in tasks if t not in TASK_SET]
+    if unknown:
+        raise SystemExit(f"unknown task(s) in --suite: {', '.join(unknown)}")
+    if not tasks:
+        raise SystemExit("--suite is empty")
+    return tasks
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    results_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "results")
-    out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(here, "LEADERBOARD.html")
+    argv = sys.argv[1:]
+    suite_spec = "present"
+    positional = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--suite":
+            i += 1
+            if i >= len(argv):
+                raise SystemExit("--suite needs a value "
+                                 f"({'|'.join(SUITE_PRESETS)}|present|t1,t2,...)")
+            suite_spec = argv[i]
+        elif argv[i].startswith("--suite="):
+            suite_spec = argv[i].split("=", 1)[1]
+        elif argv[i].startswith("--"):
+            raise SystemExit(f"unknown option: {argv[i]}")
+        else:
+            positional.append(argv[i])
+        i += 1
+
+    results_dir = positional[0] if positional else os.path.join(here, "results")
+    out_path = positional[1] if len(positional) > 1 else os.path.join(here, "LEADERBOARD.html")
 
     rows = []
     for path in sorted(glob.glob(os.path.join(results_dir, "*.json"))):
@@ -605,17 +753,22 @@ def main():
         except Exception as e:
             print(f"skipped {path}: {e}", file=sys.stderr)
 
-    groups = group_results(rows)
+    suite = resolve_suite(suite_spec, rows)
+    groups = group_results(rows, suite)
     groups.sort(key=lambda g: g["_order"])  # stable tie-break: first-seen order
-    groups.sort(key=lambda g: (g["any_correct"], g["combined"] or 0.0), reverse=True)
+    groups.sort(key=lambda g: (g["any_correct"], g["combined"]), reverse=True)
 
     # Submitted source is embedded in <pre> blocks and may contain trailing
     # spaces. Strip them from the generated artifact so diff checks stay clean.
-    rendered = "\n".join(line.rstrip() for line in render(groups).splitlines()) + "\n"
+    rendered = "\n".join(line.rstrip() for line in render(groups, suite).splitlines()) + "\n"
     with open(out_path, "w") as f:
         f.write(rendered)
     print(f"wrote {out_path} ({len(rows)} result{'s' if len(rows) != 1 else ''}, "
-          f"{len(groups)} model{'s' if len(groups) != 1 else ''})")
+          f"{len(groups)} model{'s' if len(groups) != 1 else ''}, "
+          f"suite={suite_spec} [{len(suite)} task{'s' if len(suite) != 1 else ''}])")
+    for g in groups:
+        print(f"  {g['combined']:8.2f}x  {g['n_solved']:>3}/{g['n_total']:<3}  "
+              f"{g['label']['model']}")
 
 
 if __name__ == "__main__":

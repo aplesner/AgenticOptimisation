@@ -1,0 +1,283 @@
+{
+  "run": "kimi-k3-pi__betabinom-ppf",
+  "task": "betabinom-ppf",
+  "timestamp": "2026-08-09T17:34:33+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1311.2057,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 26169,
+    "input_tokens": 86703,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 238080,
+    "total_cost_usd": 0.7240679999999999,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 26169,
+    "reasoning_seconds": 575.1,
+    "tool_seconds": 13.1,
+    "reasoning_fraction": 0.978,
+    "reasoning_tokens": 16008,
+    "assistant_messages": 16,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 16,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast vectorized replacement for scipy.stats.betabinom.ppf.\n\nStrategy\n--------\nThe generic scipy implementation runs one Python-level bisection per query\npoint, and every bisection step re-sums the pmf over [0, k] from scratch.\nHere we instead, for each distinct (n, a, b) parameter combination:\n\n  1. evaluate the closed-form beta-binomial pmf on the whole support\n     [0, n] in one vectorized pass (bit-identical formula to scipy's\n     ``_logpmf``),\n  2. build the cdf with a cumulative sum,\n  3. answer every query for that parameter combo with ``np.searchsorted``.\n\nFor a monotone step cdf, ``searchsorted(cdf, q, side='left')`` returns\nmin{k : cdf(k) >= q}, which is exactly what scipy's bisection converges to.\n\nExactness note\n--------------\nscipy's per-step cdf is ``np.sum(pmf[:k+1])`` (pairwise summation), whereas\n``np.cumsum`` accumulates left to right; the two can differ by a few ulps.\nThat only matters when a query q lies within a few ulps of a cdf value\n(e.g. q constructed as an exact cdf output).  For any query that close to a\ncdf value we fall back to a faithful, step-by-step port of scipy's\n``_drv2_ppfsingle`` bisection using ``np.sum`` on pmf slices, which\nreproduces the pinned implementation bit-for-bit (including degenerate\nplateau cases where the bisection can stop at a non-minimal index).\n\"\"\"\n\nimport numpy as np\nfrom scipy.special import betaln\n\n_EPS = np.finfo(np.float64).eps\n\n\ndef _pmf_support(n, a, b, ni):\n    \"\"\"pmf at k = 0..n, bit-identical to betabinom._pmf(arange(0, n+1)).\"\"\"\n    k = np.arange(ni + 1)\n    combiln = -np.log(n + 1) - betaln(n - k + 1, k + 1)\n    logpmf = combiln + betaln(k + a, n - k + b) - betaln(a, b)\n    return np.exp(logpmf)\n\n\ndef _ppf_single_exact(qv, pmf):\n    \"\"\"Faithful port of _drv2_ppfsingle (basic bisection) for one query.\"\"\"\n    a_ = 0\n    b_ = pmf.shape[0] - 1\n    qa = pmf[0]            # == np.sum(pmf[:1]) == cdf(0)\n    qb = 1.0               # finite right support edge\n    for _ in range(2046):\n        if qa == qv:\n            return a_\n        if qb == qv:\n            return b_\n        if b_ <= a_ + 1:\n            return a_ if qa > qv else b_\n        c = int((a_ + b_) / 2.0)\n        qc = np.sum(pmf[:c + 1])\n        if qc < qv:\n            if a_ == c:\n                raise RuntimeError('updating stopped, endless loop')\n            a_ = c\n            qa = qc\n        elif qc > qv:\n            if b_ == c:\n                raise RuntimeError('updating stopped, endless loop')\n            b_ = c\n            qb = qc\n        else:\n            return c\n    raise RuntimeError('ppf bisection failed to converge')\n\n\ndef _ppf_group(q_g, n_g, a_g, b_g):\n    \"\"\"ppf for an array of queries sharing one valid (n, a, b).\"\"\"\n    if np.isinf(n_g):\n        # Pinned behavior with an infinite support: the bisection's bracket\n        # search stops immediately with b = max(100*q, 10) because every cdf\n        # value is nan, then the first midpoint c = int(b/2) is returned.\n        return np.floor(np.maximum(100.0 * q_g, 10.0) / 2.0)\n    if np.isinf(a_g) or np.isinf(b_g):\n        # pmf is nan everywhere -> first midpoint int(n/2) is returned.\n        return np.full(q_g.shape, np.floor(n_g / 2.0))\n\n    ni = int(n_g)\n    pmf = _pmf_support(n_g, a_g, b_g, ni)\n    cdf = np.cumsum(pmf)\n\n    res = np.searchsorted(cdf, q_g, side='left')\n    res = np.minimum(res, ni)\n\n    # Exact-match refinement: only queries within a few ulps of a cdf value\n    # can be affected by cumsum-vs-pairwise-summation differences (or by\n    # plateau early-exits in the original bisection).  Re-run those with the\n    # exact bisection port.\n    tol = 64.0 * (ni + 1) * _EPS\n    c_res = cdf[res]\n    has_prev = res > 0\n    c_prev = cdf[np.maximum(res - 1, 0)]\n    scale = np.maximum(np.maximum(np.abs(q_g), np.abs(c_res)), np.abs(c_prev))\n    ambig = (np.abs(q_g - c_res) <= tol * scale)\n    ambig |= has_prev & (np.abs(q_g - c_prev) <= tol * scale)\n    if ambig.any():\n        for j in np.flatnonzero(ambig):\n            res[j] = _ppf_single_exact(q_g[j], pmf)\n\n    return res.astype(np.float64)\n\n\ndef ppf(q, n, a, b):\n    q = np.asarray(q, dtype=np.float64)\n    n = np.asarray(n, dtype=np.float64)\n    a = np.asarray(a, dtype=np.float64)\n    b = np.asarray(b, dtype=np.float64)\n    qq, nn, aa, bb = np.broadcast_arrays(q, n, a, b)\n\n    out = np.full(qq.shape, np.nan, dtype=np.float64)\n\n    # _argcheck: (n >= 0) & _isintegral(n) & (a > 0) & (b > 0)\n    cond0 = (nn >= 0) & (nn == np.round(nn)) & (aa > 0) & (bb > 0)\n\n    m0 = cond0 & (qq == 0)\n    if m0.any():\n        out[m0] = -1.0            # support lower edge - 1 (loc = 0)\n\n    m1 = cond0 & (qq == 1)\n    if m1.any():\n        out[m1] = nn[m1]          # support upper edge\n\n    interior = cond0 & (qq > 0) & (qq < 1)\n    if interior.any():\n        idx = np.flatnonzero(interior.ravel())\n        qf = qq.ravel()[idx]\n        nv = nn.ravel()[idx]\n        av = aa.ravel()[idx]\n        bv = bb.ravel()[idx]\n\n        res = np.empty(qf.shape, dtype=np.float64)\n        keys = np.stack((nv, av, bv), axis=1)\n        uniq, inv = np.unique(keys, axis=0, return_inverse=True)\n        for gi in range(uniq.shape[0]):\n            sel = inv == gi\n            res[sel] = _ppf_group(qf[sel], *uniq[gi])\n        out.ravel()[idx] = res\n\n    if out.ndim == 0:\n        return out[()]\n    return out\n",
+  "solution_sha256": "16bf6c2f2f0b35a67960ffceaff2e8ec51c56ecd6ce27962e5141a3442a4ccba",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.stats.betabinom",
+      "betabinom.ppf"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "float64 dtype even though values are integral",
+      "ok": true
+    },
+    {
+      "name": "array q, scalar n/a/b -> shape (m,)",
+      "ok": true
+    },
+    {
+      "name": "all-scalar args -> scalar-shaped () output",
+      "ok": true
+    },
+    {
+      "name": "array n (varying support), scalar q/a/b broadcasts and matches",
+      "ok": true
+    },
+    {
+      "name": "array a/b (varying shape), scalar q/n broadcasts and matches",
+      "ok": true
+    },
+    {
+      "name": "full 2-D broadcast of q against n matches",
+      "ok": true
+    },
+    {
+      "name": "matches pinned ppf on n=20, a=2.0, b=3.0",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=5 a=2.0 b=3.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=5 a=0.3 b=0.3 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=10 a=1.0 b=1.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=20 a=0.5 b=4.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=20 a=4.0 b=0.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=50 a=2.5 b=2.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=100 a=1.2 b=6.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=0 a=1.0 b=1.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=1 a=2.0 b=2.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=500 a=3.0 b=1.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n=2000 a=0.8 b=0.8 q-grid",
+      "ok": true
+    },
+    {
+      "label": "n<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "non-integral n -> nan",
+      "ok": true
+    },
+    {
+      "label": "a<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "b<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q>1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q=nan -> nan",
+      "ok": true
+    },
+    {
+      "label": "q=0 -> n_support - 1 == -1",
+      "ok": true
+    },
+    {
+      "label": "q=1 -> n_support (n)",
+      "ok": true
+    },
+    {
+      "label": "n=0, q=0 -> -1",
+      "ok": true
+    },
+    {
+      "label": "n=0, q=1 -> 0",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=5000",
+      "n": 5000,
+      "a": 2.0,
+      "b": 5.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1015.4367,
+      "t_original_ms_std": 1.359,
+      "t_solution_ms_mean": 1.3471,
+      "t_solution_ms_std": 0.0545,
+      "speedup": 753.8062,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=9000",
+      "n": 9000,
+      "a": 1.5,
+      "b": 3.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1880.9757,
+      "t_original_ms_std": 6.8718,
+      "t_solution_ms_mean": 1.8821,
+      "t_solution_ms_std": 0.0594,
+      "speedup": 999.4154,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=15000",
+      "n": 15000,
+      "a": 3.0,
+      "b": 2.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 5039.0418,
+      "t_original_ms_std": 3.7331,
+      "t_solution_ms_mean": 2.6642,
+      "t_solution_ms_std": 0.0524,
+      "speedup": 1891.4141,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=22000",
+      "n": 22000,
+      "a": 0.8,
+      "b": 1.2,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 5275.6209,
+      "t_original_ms_std": 0.3456,
+      "t_solution_ms_mean": 3.5843,
+      "t_solution_ms_std": 0.055,
+      "speedup": 1471.8491,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "n=26000",
+      "n": 26000,
+      "a": 5.0,
+      "b": 5.0,
+      "m": 300,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 7607.9984,
+      "t_original_ms_std": 1.3206,
+      "t_solution_ms_mean": 4.1169,
+      "t_solution_ms_std": 0.0892,
+      "speedup": 1847.9855,
+      "note": "wall-clock per ppf(q_array, n, a, b) call"
+    },
+    {
+      "label": "single-query-guard (n=12000, m=1)",
+      "n": 12000,
+      "a": 2.0,
+      "b": 2.0,
+      "m": 1,
+      "scored": false,
+      "reps": 3,
+      "t_original_ms_mean": 11.2068,
+      "t_original_ms_std": 0.0092,
+      "t_solution_ms_mean": 2.0491,
+      "t_solution_ms_std": 0.015,
+      "speedup": 5.4692,
+      "note": "wall-clock per ppf(q_array, n, a, b) call; unscored regression guard (single-point lookup)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167341",
+    "array_job_id": "2167340",
+    "array_task_id": "0",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 87,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

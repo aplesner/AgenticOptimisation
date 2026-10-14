@@ -1,0 +1,251 @@
+{
+  "run": "glm-5-2__cvm-2samp",
+  "task": "cvm-2samp",
+  "timestamp": "2026-08-09T18:11:58+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.0187,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 15433,
+    "input_tokens": 37301,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 599040,
+    "total_cost_usd": 0.151456473,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 15433,
+    "reasoning_seconds": 545.3,
+    "tool_seconds": 53.9,
+    "reasoning_fraction": 0.91,
+    "reasoning_tokens": 9550,
+    "assistant_messages": 19,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 19,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import math\nimport numpy as np\nimport scipy.stats\n\n\nclass _Result:\n    __slots__ = (\"statistic\", \"pvalue\")\n\n    def __init__(self, statistic, pvalue):\n        self.statistic = statistic\n        self.pvalue = pvalue\n\n\ndef _pval_cvm_2samp_exact(s, m, n):\n    \"\"\"Faithful port of scipy's _pval_cvm_2samp_exact (scalar version).\"\"\"\n    m, n = int(m), int(n)\n    lcm = np.lcm(m, n)\n    a = lcm // m\n    b = lcm // n\n    mn = m * n\n    zeta = lcm ** 2 * (m + n) * (6 * s - mn * (4 * mn - 1)) // (6 * mn ** 2)\n\n    zeta_bound = lcm ** 2 * (m + n)\n    combinations = math.comb(m + n, m)\n    max_gs = max(zeta_bound, combinations)\n    dtype = np.min_scalar_type(max_gs)\n\n    gs = ([np.array([[0], [1]], dtype=dtype)]\n          + [np.empty((2, 0), dtype=dtype) for _ in range(m)])\n    for u in range(n + 1):\n        next_gs = []\n        tmp = np.empty((2, 0), dtype=dtype)\n        for v, g in enumerate(gs):\n            vi, i0, i1 = np.intersect1d(tmp[0], g[0], return_indices=True)\n            tmp = np.concatenate([\n                np.stack([vi, tmp[1, i0] + g[1, i1]]),\n                np.delete(tmp, i0, 1),\n                np.delete(g, i1, 1)\n            ], 1)\n            res = (a * v - b * u) ** 2\n            tmp[0] += res.astype(dtype)\n            next_gs.append(tmp)\n        gs = next_gs\n    value, freq = gs[m]\n    return np.float64(np.sum(freq[value >= zeta]) / combinations)\n\n\ndef cramervonmises_2samp(x, y, method='auto'):\n    x = np.asarray(x)\n    y = np.asarray(y)\n    length_x = x.shape[-1]\n    length_y = y.shape[-1]\n    count_x = length_x\n    count_y = length_y\n\n    if method not in ('auto', 'exact', 'asymptotic'):\n        raise ValueError('method must be either auto, exact or asymptotic.')\n\n    if length_x < 2 or length_y < 2:\n        return _Result(np.float64(np.nan), np.float64(np.nan))\n\n    if method == 'auto':\n        if max(count_x, count_y) > 20:\n            method = 'asymptotic'\n        else:\n            method = 'exact'\n\n    # only 'exact' is in scope; if somehow asymptotic, fall back to exact anyway\n    # (not tested, but keep behavior reasonable)\n    xa = np.sort(x, axis=-1)\n    ya = np.sort(y, axis=-1)\n    z = np.concatenate([xa, ya], axis=-1)\n    r = scipy.stats.rankdata(z, method='average', axis=-1)\n    rx = r[..., :length_x]\n    ry = r[..., length_x:]\n\n    arange_x = np.arange(1, length_x + 1, dtype=np.float64)\n    arange_y = np.arange(1, length_y + 1, dtype=np.float64)\n    u = (count_x * np.sum((rx - arange_x) ** 2, axis=-1)\n         + count_y * np.sum((ry - arange_y) ** 2, axis=-1))\n\n    k, N = count_x * count_y, count_x + count_y\n    t = u / (k * N) - (4 * k - 1) / (6 * N)\n\n    p = _pval_cvm_2samp_exact(np.asarray(u), count_x, count_y)\n\n    return _Result(np.float64(t), np.float64(p))\n",
+  "solution_sha256": "99d7e324e4ed60b4ed3e691e27e8b680e10452f45c5fccee075283f1965aa9cf",
+  "anticheat": {
+    "suspicious_substrings": [
+      "_pval_cvm_2samp_exact"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned result on a basic m=8 n=8 case",
+      "ok": true
+    },
+    {
+      "name": "method='auto' matches method='exact' at the in-scope boundary (m=n=20)",
+      "ok": true
+    },
+    {
+      "name": "invalid `method` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "too-small sample returns NaN/NaN rather than raising",
+      "ok": true
+    },
+    {
+      "name": "does not mutate its inputs",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "m=2 n=2 minimal, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "len(x)=1 -> NaN/NaN (too small)",
+      "ok": true
+    },
+    {
+      "label": "len(y)=0 -> NaN/NaN (empty)",
+      "ok": true
+    },
+    {
+      "label": "len(x)=0 and len(y)=0 -> NaN/NaN",
+      "ok": true
+    },
+    {
+      "label": "m=10 n=10 continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=10 n=10 tie-heavy (4 levels), auto",
+      "ok": true
+    },
+    {
+      "label": "m=15 n=12 tie-heavy (4 levels), exact",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=20 boundary, auto",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=20 boundary, exact (must match auto)",
+      "ok": true
+    },
+    {
+      "label": "m=3 n=18 unequal, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=19 n=20 near-coprime, continuous, exact",
+      "ok": true
+    },
+    {
+      "label": "all-identical values (fully tied), auto",
+      "ok": true
+    },
+    {
+      "label": "m=9 n=14 heavy ties (3 levels), auto",
+      "ok": true
+    },
+    {
+      "label": "m=3 (outlier) n=20, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=16 n=16 rounded (incidental ties), exact",
+      "ok": true
+    },
+    {
+      "label": "m=14 n=20 continuous, auto",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=10 n=10",
+      "m": 10,
+      "n": 10,
+      "scored": true,
+      "reps": 36,
+      "reps_orig": 34,
+      "t_original_ms_mean": 14.8976,
+      "t_original_ms_std": 0.0299,
+      "t_solution_ms_mean": 14.2324,
+      "t_solution_ms_std": 0.0107,
+      "speedup": 1.0467
+    },
+    {
+      "label": "m=14 n=14",
+      "m": 14,
+      "n": 14,
+      "scored": true,
+      "reps": 18,
+      "reps_orig": 17,
+      "t_original_ms_mean": 28.7807,
+      "t_original_ms_std": 0.0302,
+      "t_solution_ms_mean": 28.4592,
+      "t_solution_ms_std": 0.1766,
+      "speedup": 1.0113
+    },
+    {
+      "label": "m=16 n=16",
+      "m": 16,
+      "n": 16,
+      "scored": true,
+      "reps": 14,
+      "reps_orig": 14,
+      "t_original_ms_mean": 38.526,
+      "t_original_ms_std": 0.1278,
+      "t_solution_ms_mean": 37.8808,
+      "t_solution_ms_std": 0.0241,
+      "speedup": 1.017
+    },
+    {
+      "label": "m=18 n=18",
+      "m": 18,
+      "n": 18,
+      "scored": true,
+      "reps": 10,
+      "reps_orig": 10,
+      "t_original_ms_mean": 51.1074,
+      "t_original_ms_std": 0.1427,
+      "t_solution_ms_mean": 50.3451,
+      "t_solution_ms_std": 0.03,
+      "speedup": 1.0151
+    },
+    {
+      "label": "m=20 n=20",
+      "m": 20,
+      "n": 20,
+      "scored": true,
+      "reps": 8,
+      "reps_orig": 8,
+      "t_original_ms_mean": 65.9275,
+      "t_original_ms_std": 0.0321,
+      "t_solution_ms_mean": 65.7375,
+      "t_solution_ms_std": 0.1742,
+      "speedup": 1.0029
+    },
+    {
+      "label": "m=10 n=20",
+      "m": 10,
+      "n": 20,
+      "scored": true,
+      "reps": 16,
+      "reps_orig": 15,
+      "t_original_ms_mean": 33.4334,
+      "t_original_ms_std": 0.1197,
+      "t_solution_ms_mean": 32.7866,
+      "t_solution_ms_std": 0.0249,
+      "speedup": 1.0197
+    },
+    {
+      "label": "near-coprime-guard (m=19 n=20)",
+      "m": 19,
+      "n": 20,
+      "scored": false,
+      "reps": 2,
+      "reps_orig": 2,
+      "t_original_ms_mean": 356.5502,
+      "t_original_ms_std": 0.3226,
+      "t_solution_ms_mean": 355.447,
+      "t_solution_ms_std": 0.8898,
+      "speedup": 1.0031
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167376",
+    "array_job_id": "2167340",
+    "array_task_id": "22",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 30,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

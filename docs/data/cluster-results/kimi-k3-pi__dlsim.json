@@ -1,0 +1,222 @@
+{
+  "run": "kimi-k3-pi__dlsim",
+  "task": "dlsim",
+  "timestamp": "2026-08-09T17:37:32+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 27.2302,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 21588,
+    "input_tokens": 33712,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 239616,
+    "total_cost_usd": 0.4968408,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 21588,
+    "reasoning_seconds": 594.1,
+    "tool_seconds": 4.8,
+    "reasoning_fraction": 0.992,
+    "reasoning_tokens": 14198,
+    "assistant_messages": 12,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 12,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast reimplementation of scipy.signal.dlsim for 5-tuple state-space\nsystems (A, B, C, D, dt).\n\nThe sequential state-update loop of the reference implementation is replaced\nby a blocked scheme:\n\n* Powers of A are precomputed once per block size.\n* Within each block the forced response is a causal matrix convolution of the\n  inputs with A^k, evaluated with batched real FFTs.\n* The homogeneous (carry-state) part is A^i @ x_start, added in closed form.\n\nThis uses exactly the same mathematical objects as the reference recurrence\n(powers of A applied to the same data), so accuracy is comparable to the\nstep-by-step loop while the per-sample Python overhead disappears.\n\"\"\"\n\nimport numpy as np\nfrom scipy.interpolate import make_interp_spline\nfrom scipy.signal import dlti\nfrom scipy.fft import rfft, irfft, next_fast_len\n\n__all__ = [\"dlsim\"]\n\n\ndef _simulate_loop(A, B, U, x0, xout):\n    \"\"\"Faithful port of the reference per-step recurrence.\"\"\"\n    xout[0, :] = x0\n    for i in range(xout.shape[0] - 1):\n        xout[i + 1, :] = np.dot(A, xout[i, :]) + np.dot(B, U[i, :])\n    return xout\n\n\ndef _simulate_blocked(A, B, U, x0, xout, block):\n    \"\"\"Blocked state update using FFT-based matrix convolution.\"\"\"\n    N = U.shape[0]\n    n = A.shape[0]\n\n    # Powers of A: AP[k] = A**k for k = 0..block\n    AP = np.empty((block + 1, n, n))\n    AP[0] = np.eye(n)\n    for k in range(block):\n        AP[k + 1] = AP[k] @ A\n\n    if not np.all(np.isfinite(AP)):\n        # Overflowing powers: the plain loop reproduces the reference\n        # (including its overflow behaviour) more closely.\n        return _simulate_loop(A, B, U, x0, xout)\n\n    S = next_fast_len(2 * block)\n    # Transform of the kernel A^k, k = 0..block-1  -> (S//2+1, n, n)\n    F = rfft(np.ascontiguousarray(AP[:block]), n=S, axis=0)\n\n    nb = -(-N // block)  # number of blocks\n    pad = nb * block - N\n\n    # Forced input contribution W = U @ B.T, padded to whole blocks.\n    W = U @ B.T\n    if pad:\n        W = np.vstack([W, np.zeros((pad, n))])\n    W = W.reshape(nb, block, n)\n\n    # c[b, k] = sum_{j<=k} A^(k-j) W[b, j]   (causal matrix convolution)\n    G = rfft(W, n=S, axis=1)\n    H = np.einsum('fij,bfj->bfi', F, G)\n    c = irfft(H, n=S, axis=1)[:, :block, :]\n\n    # Block-start states: xs_{b+1} = A^block @ xs_b + c[b, block-1]\n    AB = AP[block]\n    XS = np.empty((nb, n))\n    xs = x0\n    cend = c[:, block - 1, :]\n    for b in range(nb - 1):\n        XS[b] = xs\n        xs = AB @ xs + cend[b]\n    XS[nb - 1] = xs\n\n    # x[b, i] = A^i @ xs_b + c[b, i-1]   (c[..., -1] := 0)\n    X = np.einsum('kij,bj->bki', np.ascontiguousarray(AP[:block]), XS)\n    X[:, 1:, :] += c[:, :-1, :]\n    xout[:, :] = X.reshape(nb * block, n)[:N]\n    return xout\n\n\ndef dlsim(system, u, t=None, x0=None):\n    # --- system conversion (5-tuple state-space form), as the pinned code ---\n    system = dlti(*system[:-1], dt=system[-1])._as_ss()\n\n    A = np.asarray(system.A, dtype=np.float64)\n    B = np.asarray(system.B, dtype=np.float64)\n    C = np.asarray(system.C, dtype=np.float64)\n    D = np.asarray(system.D, dtype=np.float64)\n    dt = system.dt\n\n    u = np.atleast_1d(u)\n    if u.ndim == 1:\n        u = np.atleast_2d(u).T\n\n    if t is None:\n        out_samples = len(u)\n        stoptime = (out_samples - 1) * dt\n    else:\n        stoptime = t[-1]\n        out_samples = int(np.floor(stoptime / dt)) + 1\n\n    n = A.shape[0]\n    p = C.shape[0]\n\n    tout = np.linspace(0.0, stoptime, num=out_samples)\n\n    x0row = np.zeros((n,))\n    if x0 is not None:\n        x0row[:] = np.asarray(x0)\n\n    # Pre-interpolate inputs onto the output time grid\n    if t is None:\n        u_dt = u\n    else:\n        u_dt = make_interp_spline(t, u, k=1)(tout)\n\n    U = np.asarray(u_dt, dtype=np.float64)\n\n    xout = np.empty((out_samples, n))\n\n    if out_samples <= 64 or n > 96:\n        _simulate_loop(A, B, U, x0row, xout)\n    else:\n        # Block size: large enough to amortise Python overhead, small enough\n        # that the transformed kernel stays cache resident.\n        block = int(min(512, max(32, 32768 // max(n * n, 1))))\n        _simulate_blocked(A, B, U, x0row, xout, block)\n\n    yout = xout @ C.T + U @ D.T\n    # Match reference dtypes/shapes exactly.\n    yout = np.asarray(yout, dtype=np.float64).reshape(out_samples, p)\n\n    return tout, yout, xout\n",
+  "solution_sha256": "74335de64190d80cd4c454718abcc4a58599dfc39dc2c4b7c8854f994f79b496",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.dlsim"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring-equivalent integrator (state-space form)",
+      "ok": true
+    },
+    {
+      "name": "t=None branch matches",
+      "ok": true
+    },
+    {
+      "name": "inconsistent B shape raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "matches pinned reference on a defective (Jordan-block) A",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring-equivalent integrator, t given (dt matches spacing)",
+      "ok": true
+    },
+    {
+      "label": "same integrator, t=None",
+      "ok": true
+    },
+    {
+      "label": "x0 given (nonzero)",
+      "ok": true
+    },
+    {
+      "label": "u as 1-D array",
+      "ok": true
+    },
+    {
+      "label": "u as 2-D column array",
+      "ok": true
+    },
+    {
+      "label": "multi-input system (m=2)",
+      "ok": true
+    },
+    {
+      "label": "multi-output system (p=2)",
+      "ok": true
+    },
+    {
+      "label": "multi-input/multi-output, t given, dt=0.5",
+      "ok": true
+    },
+    {
+      "label": "small dt (0.05), t=None",
+      "ok": true
+    },
+    {
+      "label": "larger well-conditioned system (n_states=6)",
+      "ok": true
+    },
+    {
+      "label": "DEFECTIVE A: exact repeated eigenvalue (Jordan block, n=4)",
+      "ok": true
+    },
+    {
+      "label": "DEFECTIVE A, x0 given",
+      "ok": true
+    },
+    {
+      "label": "B row-count mismatch raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n_states=4, n_steps=130000",
+      "n_states": 4,
+      "n_steps": 130000,
+      "scored": true,
+      "reps": 9,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1733.3036,
+      "t_original_ms_std": 6.3985,
+      "t_solution_ms_mean": 85.3668,
+      "t_solution_ms_std": 0.4084,
+      "speedup": 20.3042
+    },
+    {
+      "label": "n_states=4, n_steps=250000",
+      "n_states": 4,
+      "n_steps": 250000,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3326.8414,
+      "t_original_ms_std": 10.7336,
+      "t_solution_ms_mean": 131.9651,
+      "t_solution_ms_std": 0.4484,
+      "speedup": 25.21
+    },
+    {
+      "label": "n_states=4, n_steps=450000",
+      "n_states": 4,
+      "n_steps": 450000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 5990.2704,
+      "t_original_ms_std": 15.5372,
+      "t_solution_ms_mean": 200.3058,
+      "t_solution_ms_std": 0.7439,
+      "speedup": 29.9056
+    },
+    {
+      "label": "n_states=4, n_steps=650000",
+      "n_states": 4,
+      "n_steps": 650000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 8601.01,
+      "t_original_ms_std": 14.9138,
+      "t_solution_ms_mean": 276.7319,
+      "t_solution_ms_std": 0.3494,
+      "speedup": 31.0807
+    },
+    {
+      "label": "n_states=4, n_steps=800000",
+      "n_states": 4,
+      "n_steps": 800000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 10558.7151,
+      "t_original_ms_std": 27.7299,
+      "t_solution_ms_mean": 335.5521,
+      "t_solution_ms_std": 0.1449,
+      "speedup": 31.4667
+    },
+    {
+      "label": "anti-scaling guard: n_states=40, n_steps=300000",
+      "n_states": 40,
+      "n_steps": 300000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4320.2365,
+      "t_original_ms_std": 2.7287,
+      "t_solution_ms_mean": 1792.4347,
+      "t_solution_ms_std": 6.6704,
+      "speedup": 2.4103
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167345",
+    "array_job_id": "2167340",
+    "array_task_id": "3",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 197,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

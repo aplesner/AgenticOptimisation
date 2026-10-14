@@ -1,0 +1,172 @@
+{
+  "run": "gpt-5-6-luna-openai__norminvgauss-ppf",
+  "task": "norminvgauss-ppf",
+  "timestamp": "2026-08-09T11:15:58+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": false,
+  "score_geomean_speedup": null,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19803,
+    "input_tokens": 123,
+    "cache_creation_input_tokens": 45697,
+    "cache_read_input_tokens": 1172319,
+    "total_cost_usd": 0.29329415000000003,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19803,
+    "reasoning_seconds": 309.6,
+    "tool_seconds": 289.6,
+    "reasoning_fraction": 0.517,
+    "reasoning_tokens": 9331,
+    "assistant_messages": 41,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 42,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast vectorized inverse CDF for the standard-parameter NIG distribution.\"\"\"\n\nimport numpy as np\nfrom scipy.special import k1e, ndtri\n\n\n# Fourier inversion is considerably cheaper than repeatedly adaptively\n# integrating the density while a scalar Brent solve is in progress.  The\n# change of variable below uses the standard deviation as the length scale;\n# it makes one quadrature rule useful over a wide range of NIG parameters.\n_leg_x, _leg_w = np.polynomial.legendre.leggauss(384)\n_leg_r = (_leg_x + 1.0) / 2.0\n_leg_w_half = _leg_w / 2.0\n\n\ndef ppf(q, a, b):\n    \"\"\"Return the standard (loc=0, scale=1) NIG percent point function.\"\"\"\n\n    def cdf_standardized(z, a, b, gamma, mean, scale):\n        \"\"\"CDF evaluated for flattened, valid parameter/value arrays.\"\"\"\n        # If Z=(X-mean)/scale, use phi_X(u/scale) in the Gil-Pelaez\n        # formula. Centering the characteristic function keeps its phase\n        # well behaved.\n        # The unscaled characteristic function decays as exp(-t). Choose the\n        # upper limit in standardized frequency so t=u/scale reaches roughly\n        # 12; each column gets its own limit so a broad member of a broadcast\n        # batch does not waste resolution for the others.\n        upper = np.maximum(160.0, 12.0 * scale)\n        u = _leg_r[:, None] * upper[None, :]\n        weights = _leg_w_half[:, None] * upper[None, :]\n        us = u / scale[None, :]\n        characteristic = np.exp(\n            gamma[None, :]\n            - np.sqrt(a[None, :] ** 2 - (b[None, :] + 1j * us) ** 2)\n            - 1j * u * (mean / scale)[None, :]\n        )\n        integrand = np.imag(np.exp(-1j * u * z[None, :]) * characteristic) / u\n        return 0.5 - np.sum(weights * integrand, axis=0) / np.pi\n\n    def pdf_standardized(z, a, b, gamma, mean, scale):\n        x = mean + scale * z\n        h = np.hypot(1.0, x)\n        # k1e(v) = exp(v) K1(v), so this form avoids underflow in K1.\n        pdf_x = (\n            (a / np.pi)\n            * k1e(a * h)\n            * np.exp(b * x - a * h + gamma)\n            / h\n        )\n        return scale * pdf_x\n    q, a, b = np.broadcast_arrays(\n        np.asarray(q, dtype=np.float64),\n        np.asarray(a, dtype=np.float64),\n        np.asarray(b, dtype=np.float64),\n    )\n    shape = q.shape\n    qf = q.ravel()\n    af = a.ravel()\n    bf = b.ravel()\n    out = np.full(qf.shape, np.nan, dtype=np.float64)\n\n    valid = (af > 0.0) & (np.abs(bf) < af) & np.isfinite(qf)\n    interior = valid & (qf > 0.0) & (qf < 1.0)\n    out[valid & (qf == 0.0)] = -np.inf\n    out[valid & (qf == 1.0)] = np.inf\n    if np.any(interior):\n        ix = np.flatnonzero(interior)\n        qi = qf[ix]\n        ai = af[ix]\n        bi = bf[ix]\n        gamma = np.sqrt(ai * ai - bi * bi)\n        mean = bi / gamma\n        scale = ai / gamma ** 1.5\n\n        # Bracket in standardized coordinates.  The usual scored quantiles\n        # fit in [-8, 8]; expand independently for more extreme valid q's.\n        lo = np.full_like(qi, -8.0)\n        hi = np.full_like(qi, 8.0)\n        flo = _cdf_standardized(lo, ai, bi, gamma, mean, scale)\n        fhi = _cdf_standardized(hi, ai, bi, gamma, mean, scale)\n        for _ in range(12):\n            need = flo > qi\n            if np.any(need):\n                lo = np.where(need, lo * 2.0, lo)\n                flo = _cdf_standardized(lo, ai, bi, gamma, mean, scale)\n            need = fhi < qi\n            if np.any(need):\n                hi = np.where(need, hi * 2.0, hi)\n                fhi = _cdf_standardized(hi, ai, bi, gamma, mean, scale)\n            if not (np.any(flo > qi) or np.any(fhi < qi)):\n                break\n\n        # A normal quantile is a useful starting point.  Every Newton step is\n        # safeguarded by the current bracket, so skewness cannot make it run\n        # away from the desired root.  Once a member has converged, omit it\n        # from later Fourier evaluations; this matters for large query arrays.\n        z = np.clip(ndtri(qi), lo + 1e-12, hi - 1e-12)\n        active = np.ones(qi.shape, dtype=bool)\n        for _ in range(28):\n            j = np.flatnonzero(active)\n            if j.size == 0:\n                break\n            f = _cdf_standardized(z[j], ai[j], bi[j], gamma[j], mean[j], scale[j]) - qi[j]\n            below = f < 0.0\n            loj = lo[j]\n            hij = hi[j]\n            zj = z[j]\n            loj = np.where(below, zj, loj)\n            hij = np.where(below, hij, zj)\n            density = _pdf_standardized(zj, ai[j], bi[j], gamma[j], mean[j], scale[j])\n            candidate = zj - f / density\n            # Equality occurs for an exactly solved point (notably the\n            # symmetric median); retaining it is preferable to bisecting\n            # away from the root.\n            safe = np.isfinite(candidate) & (candidate >= loj) & (candidate <= hij)\n            znew = np.where(safe, candidate, (loj + hij) * 0.5)\n            lo[j] = loj\n            hi[j] = hij\n            z[j] = znew\n            active[j] = ~(\n                (np.abs(f) < 1e-9)\n                | ((hij - loj) * scale[j] < 1e-6)\n            )\n\n        out[ix] = mean + scale * z\n\n    return out.reshape(shape)\n",
+  "solution_sha256": "c8e6c9ac276d02097c86f9046f68a66d6b2c270acda5fbd43d442ed7f2d3884d",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "broadcasts q/a/b like scipy",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "name": "float64 dtype",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "name": "matches pinned ppf on a, b = 1.0, 0.5",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    }
+  ],
+  "correctness": [
+    {
+      "label": "a=0.5 b=0.0 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=0.5 b=0.25 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=0.5 b=-0.25 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=1.0 b=0.5 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=1.0 b=-0.5 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=1.0 b=0.0 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=2.0 b=1.0 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=2.0 b=-1.2 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=4.0 b=2.0 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=4.0 b=-2.4 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a=0.8 b=0.3 q-grid",
+      "ok": false,
+      "error": "NameError: name '_cdf_standardized' is not defined"
+    },
+    {
+      "label": "a<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "|b|==a -> nan",
+      "ok": true
+    },
+    {
+      "label": "|b|>a -> nan",
+      "ok": true
+    },
+    {
+      "label": "q<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q>1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q=0 -> -inf",
+      "ok": true
+    },
+    {
+      "label": "q=1 -> +inf",
+      "ok": true
+    }
+  ],
+  "error": "NameError: name '_cdf_standardized' is not defined",
+  "traceback": "Traceback (most recent call last):\n  File \"/repo/benchmark/verifier/verify_norminvgauss_ppf.py\", line 379, in main\n    score, table = bench(sol, orig, args.quick)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/repo/benchmark/verifier/verify_norminvgauss_ppf.py\", line 308, in bench\n    sol(q, a, b)\n  File \"/tmp/solution_hlofk_0f/solution.py\", line 79, in ppf\n    flo = _cdf_standardized(lo, ai, bi, gamma, mean, scale)\n          ^^^^^^^^^^^^^^^^^\nNameError: name '_cdf_standardized' is not defined. Did you mean: 'cdf_standardized'?\n",
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167067",
+    "array_job_id": "2167017",
+    "array_task_id": "22",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 5,
+    "verifier_exit_status": 1,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

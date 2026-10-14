@@ -1,0 +1,227 @@
+{
+  "run": "kimi-k3-pi__norminvgauss-ppf",
+  "task": "norminvgauss-ppf",
+  "timestamp": "2026-08-09T18:03:57+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 2947.48,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 23788,
+    "input_tokens": 76717,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 354816,
+    "total_cost_usd": 0.6934157999999999,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 23788,
+    "reasoning_seconds": 578.9,
+    "tool_seconds": 18.3,
+    "reasoning_fraction": 0.969,
+    "reasoning_tokens": 12437,
+    "assistant_messages": 19,
+    "stop_reason": "harness_error",
+    "tool_calls": 18,
+    "harness_error": "Stream ended without finish_reason",
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast ppf for the normal-inverse-Gaussian distribution.\n\nPorts the closed-form pdf\n\n    f(x, a, b) = a * K1(a*sqrt(1+x^2)) / (pi*sqrt(1+x^2))\n                 * exp(sqrt(a^2-b^2) + b*x)\n\nand inverts the CDF numerically.  For each distinct (a, b) pair the CDF is\ncomputed once on an adaptively sized uniform grid with the trapezoidal rule\n(spectrally accurate for this smooth, exponentially decaying integrand),\nthen inverted with linear interpolation plus a few Newton polishing steps\nagainst the trapezoid-interpolated CDF.\n\"\"\"\n\nimport numpy as np\nfrom scipy import integrate, optimize, special\n\n__all__ = [\"ppf\"]\n\n_PI = np.pi\n\n\ndef _pdf(x, a, b):\n    \"\"\"Vectorized NIG pdf (loc=0, scale=1), valid for a > 0, |b| < a.\"\"\"\n    gamma = np.sqrt((a + b) * (a - b))\n    sq = np.hypot(1.0, x)  # sqrt(1 + x^2), overflow-safe\n    return (a / _PI) * special.k1e(a * sq) * np.exp(b * x - a * sq + gamma) / sq\n\n\ndef _cdf_scalar(x, a, b):\n    \"\"\"Accurate scalar CDF via adaptive quadrature (fallback path).\"\"\"\n    return integrate.quad(_pdf, -np.inf, x, args=(a, b),\n                          epsabs=1e-12, epsrel=1e-12, limit=200)[0]\n\n\ndef _ppf_scalar_fallback(qi, a, b):\n    \"\"\"Slow-but-sure scalar ppf via brentq on the quadrature CDF.\n\n    Used only for q so deep in the tails that the grid does not cover it.\n    \"\"\"\n    gamma = np.sqrt(a * a - b * b)\n    mean = b / gamma\n    sd = a / gamma ** 1.5\n    if qi < 0.5:\n        hi = mean\n        lo = mean - 8.0 * sd\n        while _cdf_scalar(lo, a, b) > qi:\n            lo = mean - 2.0 * (mean - lo)\n    else:\n        lo = mean\n        hi = mean + 8.0 * sd\n        while _cdf_scalar(hi, a, b) < qi:\n            hi = mean + 2.0 * (hi - mean)\n    return optimize.brentq(lambda x: _cdf_scalar(x, a, b) - qi, lo, hi,\n                           xtol=1e-12, rtol=1e-13)\n\n\ndef _ppf_group(qs, a, b):\n    \"\"\"ppf values for a 1-d array qs (all entries in (0, 1)) at one (a, b).\"\"\"\n    gamma = np.sqrt(a * a - b * b)\n    mean = b / gamma\n    sd = a / gamma ** 1.5  # sqrt(variance)\n\n    ref = float(_pdf(mean, a, b))\n    if not np.isfinite(ref) or ref <= 0.0:\n        # Degenerate numerics; fall back to scalar root finding.\n        return np.array([_ppf_scalar_fallback(float(qi), a, b) for qi in qs])\n\n    # Bracket the support region: walk outward from the mean until the pdf\n    # is negligible relative to its value at the mean (tails are\n    # exponential, so doubling converges quickly).  Vectorized probes.\n    tol = 1e-13\n    dists = 8.0 * sd * 2.0 ** np.arange(60)\n    fl = _pdf(mean - dists, a, b)\n    hit = np.nonzero(fl <= tol * ref)[0]\n    left = float(dists[hit[0]]) if len(hit) else float(dists[-1])\n    fr = _pdf(mean + dists, a, b)\n    hit = np.nonzero(fr <= tol * ref)[0]\n    right = float(dists[hit[0]]) if len(hit) else float(dists[-1])\n    lo, hi = mean - left, mean + right\n\n    # Uniform grid; the trapezoid rule converges geometrically here, and the\n    # step is kept small relative to the distribution scale.\n    rng = hi - lo\n    n = int(np.clip(np.ceil(rng / (0.02 * sd)), 1024, 65536)) + 1\n    x = np.linspace(lo, hi, n)\n    f = _pdf(x, a, b)\n    h = rng / (n - 1)\n    # Cumulative trapezoid: F[i] = h * (cumsum(f) - (f[0]+f[i])/2)\n    F = h * (np.cumsum(f) - 0.5 * (f[0] + f))\n    F /= F[-1]  # residual mass outside [lo, hi] is < ~1e-13\n\n    # Keep only strictly increasing part (drops underflow plateaus).\n    keep = np.concatenate(([True], np.diff(F) > 0.0))\n    xk = x[keep]\n    Fk = F[keep]\n    fk = f[keep]\n    x_last = xk[-1]\n\n    out = np.empty(qs.shape, dtype=np.float64)\n    # Fk runs from 0 to 1, so every q in (0, 1) is bracketed; only extreme\n    # tail probabilities below the grid resolution need the fallback.\n    covered = (qs >= Fk[0]) & (qs <= Fk[-1])\n    if np.any(covered):\n        qc = qs[covered]\n        x0 = np.interp(qc, Fk, xk)  # linear initial guess\n        nseg = len(xk) - 2\n        # Newton polish against the interpolated CDF: exact trapezoid values\n        # at grid nodes plus one partial trapezoid cell per query point.\n        for _ in range(4):\n            idx = np.searchsorted(xk, x0, side=\"right\") - 1\n            np.clip(idx, 0, nseg, out=idx)\n            dx = x0 - xk[idx]\n            fv = _pdf(x0, a, b)\n            resid = Fk[idx] + 0.5 * dx * (fk[idx] + fv) - qc\n            if float(np.max(np.abs(resid))) < 1e-12:\n                break\n            x0 -= resid / np.maximum(fv, 1e-300)\n            np.clip(x0, xk[0], x_last, out=x0)\n        out[covered] = x0\n    if np.any(~covered):\n        idx = np.nonzero(~covered)[0]\n        for i in idx:\n            out[i] = _ppf_scalar_fallback(float(qs[i]), a, b)\n    return out\n\n\ndef ppf(q, a, b):\n    \"\"\"Fast equivalent of scipy.stats.norminvgauss.ppf(q, a, b).\"\"\"\n    q = np.asarray(q, dtype=np.float64)\n    a = np.asarray(a, dtype=np.float64)\n    b = np.asarray(b, dtype=np.float64)\n    q, a, b = np.broadcast_arrays(q, a, b)\n\n    out = np.full(q.shape, np.nan, dtype=np.float64)\n    valid = (a > 0.0) & (np.abs(b) < a)\n    out[valid & (q == 0.0)] = -np.inf\n    out[valid & (q == 1.0)] = np.inf\n\n    mask = valid & (q > 0.0) & (q < 1.0)\n    if np.any(mask):\n        qm = q[mask]\n        am = a[mask]\n        bm = b[mask]\n        if np.all(am == am[0]) and np.all(bm == bm[0]):\n            # Common fast path: a single (a, b) pair for all queries.\n            out[mask] = _ppf_group(qm, float(am[0]), float(bm[0]))\n        else:\n            keys = np.stack([am, bm], axis=1)\n            uniq, inverse = np.unique(keys, axis=0, return_inverse=True)\n            res = np.empty(qm.shape, dtype=np.float64)\n            for i in range(len(uniq)):\n                sel = inverse == i\n                res[sel] = _ppf_group(qm[sel],\n                                      float(uniq[i, 0]), float(uniq[i, 1]))\n            out[mask] = res\n\n    if out.ndim == 0:\n        return out[()]\n    return out\n",
+  "solution_sha256": "c8f650a952d25c9903ba576cf3441a24b33e86b128af3becc738cbe5ea3ea9d4",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.stats.norminvgauss",
+      "norminvgauss.ppf"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "broadcasts q/a/b like scipy",
+      "ok": true
+    },
+    {
+      "name": "float64 dtype",
+      "ok": true
+    },
+    {
+      "name": "matches pinned ppf on a, b = 1.0, 0.5",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "a=0.5 b=0.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=0.5 b=0.25 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=0.5 b=-0.25 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=1.0 b=0.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=1.0 b=-0.5 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=1.0 b=0.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=2.0 b=1.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=2.0 b=-1.2 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=4.0 b=2.0 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=4.0 b=-2.4 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a=0.8 b=0.3 q-grid",
+      "ok": true
+    },
+    {
+      "label": "a<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "|b|==a -> nan",
+      "ok": true
+    },
+    {
+      "label": "|b|>a -> nan",
+      "ok": true
+    },
+    {
+      "label": "q<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q>1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "q=0 -> -inf",
+      "ok": true
+    },
+    {
+      "label": "q=1 -> +inf",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 160,
+      "a": 1.0,
+      "b": 0.5,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1702.2984,
+      "t_original_ms_std": 8.2645,
+      "t_solution_ms_mean": 1.2813,
+      "t_solution_ms_std": 0.0697,
+      "speedup": 1328.5295,
+      "note": "wall-clock per ppf(q_array, a, b) call"
+    },
+    {
+      "n": 320,
+      "a": 0.8,
+      "b": -0.3,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 3709.3989,
+      "t_original_ms_std": 2.9278,
+      "t_solution_ms_mean": 1.4769,
+      "t_solution_ms_std": 0.0748,
+      "speedup": 2511.6114,
+      "note": "wall-clock per ppf(q_array, a, b) call"
+    },
+    {
+      "n": 576,
+      "a": 2.0,
+      "b": 1.0,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 5047.5351,
+      "t_original_ms_std": 0.5888,
+      "t_solution_ms_mean": 1.286,
+      "t_solution_ms_std": 0.0477,
+      "speedup": 3925.0077,
+      "note": "wall-clock per ppf(q_array, a, b) call"
+    },
+    {
+      "n": 896,
+      "a": 1.5,
+      "b": -0.9,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 10066.9921,
+      "t_original_ms_std": 9.7323,
+      "t_solution_ms_mean": 1.7469,
+      "t_solution_ms_std": 0.0661,
+      "speedup": 5762.8765,
+      "note": "wall-clock per ppf(q_array, a, b) call"
+    },
+    {
+      "n": 1,
+      "a": 1.2,
+      "b": 0.4,
+      "scored": false,
+      "reps": 3,
+      "t_original_ms_mean": 11.3529,
+      "t_original_ms_std": 0.0205,
+      "t_solution_ms_mean": 0.9637,
+      "t_solution_ms_std": 0.0069,
+      "speedup": 11.78,
+      "note": "wall-clock per ppf(q_array, a, b) call; unscored regression guard (single-point lookup)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167367",
+    "array_job_id": "2167340",
+    "array_task_id": "15",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 87,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

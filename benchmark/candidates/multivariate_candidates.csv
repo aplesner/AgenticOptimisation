@@ -1,0 +1,74 @@
+tier,distribution,method,api,line_start,line_end,source_lines,reason,verifier
+A,multivariate_normal,logpdf,scipy.stats.multivariate_normal.logpdf,593,619,27,Batched linear algebra and parameter processing.,"Numerical oracle over dense, diagonal, and singular covariance grids."
+exclude,multivariate_normal,pdf,scipy.stats.multivariate_normal.pdf,621,647,27,Same kernel as logpdf followed by exp; avoid double-counting.,—
+exclude,multivariate_normal,logcdf,scipy.stats.multivariate_normal.logcdf,708,756,49,Same numerical-integration kernel as cdf; avoid double-counting.,—
+B,multivariate_normal,cdf,scipy.stats.multivariate_normal.cdf,758,801,44,"Valid target, but numerical integration dominates and is randomized.",Tolerance-based oracle with fixed RNG and integration settings.
+B,multivariate_normal,rvs,scipy.stats.multivariate_normal.rvs,803,838,36,"Useful control, but NumPy's compiled sampler dominates runtime.",Seed compatibility plus moments and projections.
+B,multivariate_normal,entropy,scipy.stats.multivariate_normal.entropy,840,858,19,"Factorization can scale, but the public method is otherwise thin.",Numerical oracle over covariance representations.
+A,multivariate_normal,fit,scipy.stats.multivariate_normal.fit,860,923,64,Scalable mean/covariance estimation with validation overhead.,Compare fitted parameters and fixed-parameter cases.
+exclude,multivariate_normal,marginal,scipy.stats.multivariate_normal.marginal,925,952,28,Mostly parameter validation and array slicing.,—
+A,matrix_normal,logpdf,scipy.stats.matrix_normal.logpdf,1347,1373,27,Kronecker-structured batched density evaluation.,Numerical oracle across matrix and batch shapes.
+exclude,matrix_normal,pdf,scipy.stats.matrix_normal.pdf,1375,1394,20,Direct exp(logpdf) wrapper.,—
+A,matrix_normal,rvs,scipy.stats.matrix_normal.rvs,1396,1435,40,Two-sided matrix transforms expose allocation and batching choices.,Seed semantics plus moments and covariance checks.
+B,matrix_normal,entropy,scipy.stats.matrix_normal.entropy,1437,1464,28,Determinants scale with dimension but offer limited Python headroom.,Numerical oracle over row/column covariance grids.
+A,matrix_t,logpdf,scipy.stats.matrix_t.logpdf,1913,1976,64,Several decompositions and batched matrix products.,"Numerical oracle across matrix shapes, batches, and degrees of freedom."
+exclude,matrix_t,pdf,scipy.stats.matrix_t.pdf,1978,2021,44,Direct exp(logpdf) wrapper.,—
+A,matrix_t,rvs,scipy.stats.matrix_t.rvs,2023,2069,47,Wishart draw plus matrix transforms; meaningful batching choices.,Seed semantics plus distributional projections.
+B,dirichlet,logpdf,scipy.stats.dirichlet.logpdf,2399,2418,20,"Benchmarkable batch kernel, already mostly vectorized.",Numerical oracle including simplex and invalid-input cases.
+exclude,dirichlet,pdf,scipy.stats.dirichlet.pdf,2420,2439,20,Same kernel as logpdf followed by exp.,—
+exclude,dirichlet,mean,scipy.stats.dirichlet.mean,2441,2457,17,Tiny closed-form reduction with little scalable work.,—
+exclude,dirichlet,var,scipy.stats.dirichlet.var,2459,2477,19,Tiny already-vectorized formula; cov is the stronger target.,—
+A,dirichlet,cov,scipy.stats.dirichlet.cov,2479,2497,19,Quadratic output construction can test allocation strategy.,Exact formula over scalar and batched concentration parameters.
+B,dirichlet,entropy,scipy.stats.dirichlet.entropy,2499,2522,24,Special-function expression is verifiable but likely backend dominated.,Numerical oracle across dimension and concentration regimes.
+B,dirichlet,rvs,scipy.stats.dirichlet.rvs,2524,2544,21,"Useful random baseline, but NumPy's compiled implementation dominates.",Seed semantics plus simplex and moment checks.
+A,wishart,logpdf,scipy.stats.wishart.logpdf,2865,2892,28,Batched Cholesky/log-determinant density kernel.,Numerical oracle including invalid and near-boundary matrices.
+exclude,wishart,pdf,scipy.stats.wishart.pdf,2894,2914,21,Direct exp(logpdf) wrapper.,—
+exclude,wishart,mean,scipy.stats.wishart.mean,2933,2947,15,Single scalar-matrix multiplication.,—
+exclude,wishart,mode,scipy.stats.wishart.mode,2970,2987,18,Single scalar-matrix multiplication.,—
+B,wishart,var,scipy.stats.wishart.var,3010,3024,15,"Scalable matrix output, though formula is already vectorized.",Exact formula over dimensional and df grids.
+A,wishart,rvs,scipy.stats.wishart.rvs,3123,3152,30,Python-side Bartlett construction and matrix transforms.,Seed semantics plus matrix moments and positive-definiteness.
+B,wishart,entropy,scipy.stats.wishart.entropy,3182,3201,20,Factorization plus special functions; likely modest headroom.,Numerical oracle across scale and df grids.
+A,invwishart,logpdf,scipy.stats.invwishart.logpdf,3471,3495,25,Batched factorization and density kernel.,Numerical oracle including invalid and near-boundary matrices.
+exclude,invwishart,pdf,scipy.stats.invwishart.pdf,3497,3517,21,Direct exp(logpdf) wrapper.,—
+exclude,invwishart,mean,scipy.stats.invwishart.mean,3540,3558,19,Single scalar-matrix division.,—
+exclude,invwishart,mode,scipy.stats.invwishart.mode,3577,3592,16,Single scalar-matrix division.,—
+B,invwishart,var,scipy.stats.invwishart.var,3618,3635,18,"Scalable matrix output, though formula is already vectorized.",Exact formula over valid dimensional and df grids.
+A,invwishart,rvs,scipy.stats.invwishart.rvs,3734,3763,30,Custom triangular random construction with batching.,Seed semantics plus matrix moments and positive-definiteness.
+B,invwishart,entropy,scipy.stats.invwishart.entropy,3774,3777,4,Factorization plus special functions; likely modest headroom.,Numerical oracle across scale and df grids.
+A,multinomial,logpmf,scipy.stats.multinomial.logpmf,4062,4092,31,Broadcast-heavy validation and special-function reduction.,"Numerical oracle over valid, invalid, and batched counts."
+exclude,multinomial,pmf,scipy.stats.multinomial.pmf,4094,4112,19,Direct exp(logpmf) wrapper.,—
+exclude,multinomial,mean,scipy.stats.multinomial.mean,4114,4128,15,Single broadcasted multiplication.,—
+A,multinomial,cov,scipy.stats.multinomial.cov,4130,4151,22,Quadratic tensor construction currently includes a Python diagonal loop.,Exact covariance over category and broadcast grids.
+A,multinomial,entropy,scipy.stats.multinomial.entropy,4153,4191,39,Work scales with both trial count and category count.,Numerical oracle over broad n/p grids and boundary probabilities.
+B,multinomial,rvs,scipy.stats.multinomial.rvs,4193,4218,26,"Useful control, but NumPy's compiled sampler dominates runtime.",Seed compatibility and empirical moments.
+A,special_ortho_group,rvs,scipy.stats.special_ortho_group.rvs,4367,4389,23,Python loop of Householder transformations.,"Orthogonality, determinant, seeds, and distributional checks."
+A,ortho_group,rvs,scipy.stats.ortho_group.rvs,4513,4544,32,QR-based sampler may admit alternative constructions and batching.,"Orthogonality, determinant balance, seeds, and distributional checks."
+A,random_correlation,rvs,scipy.stats.random_correlation.rvs,4765,4803,39,Nested Givens-rotation work is implemented in Python.,"Eigenvalues, unit diagonal, PSD, seeds, and invalid inputs."
+A,unitary_group,rvs,scipy.stats.unitary_group.rvs,4933,4965,33,Complex QR sampler with batching and allocation opportunities.,"Unitarity, seeds, and distributional checks."
+exclude,multivariate_t,pdf,scipy.stats.multivariate_t.pdf,5148,5177,30,Same kernel as logpdf followed by exp.,—
+A,multivariate_t,logpdf,scipy.stats.multivariate_t.logpdf,5179,5214,36,Batched quadratic forms and covariance processing.,"Numerical oracle across shape, rank, df, and batch grids."
+B,multivariate_t,cdf,scipy.stats.multivariate_t.cdf,5298,5335,38,Valid but dominated by randomized numerical integration.,Tolerance-based oracle with fixed RNG and integration settings.
+B,multivariate_t,entropy,scipy.stats.multivariate_t.entropy,5371,5386,16,Closed-form special-function expression has limited headroom.,"Numerical oracle across dimension, shape, and df grids."
+A,multivariate_t,rvs,scipy.stats.multivariate_t.rvs,5388,5433,46,Normal/chi-square construction with broadcasting opportunities.,Seed semantics plus moments and projection tests.
+exclude,multivariate_t,marginal,scipy.stats.multivariate_t.marginal,5509,5536,28,Mostly parameter validation and array slicing.,—
+A,multivariate_hypergeom,logpmf,scipy.stats.multivariate_hypergeom.logpmf,5857,5891,35,Broadcast-heavy discrete validation and reductions.,Exact/numerical oracle over valid and invalid count grids.
+exclude,multivariate_hypergeom,pmf,scipy.stats.multivariate_hypergeom.pmf,5893,5912,20,Direct exp(logpmf) wrapper.,—
+exclude,multivariate_hypergeom,mean,scipy.stats.multivariate_hypergeom.mean,5914,5936,23,Tiny already-vectorized formula.,—
+B,multivariate_hypergeom,var,scipy.stats.multivariate_hypergeom.var,5938,5961,24,Vectorized formula is easy to verify but likely has low headroom.,Exact formula over category and broadcast grids.
+A,multivariate_hypergeom,cov,scipy.stats.multivariate_hypergeom.cov,5963,5999,37,Quadratic output construction across many categories.,Exact covariance over category and broadcast grids.
+B,multivariate_hypergeom,rvs,scipy.stats.multivariate_hypergeom.rvs,6001,6051,51,"Useful discrete-sampling task, but backend random generation dominates.","Seed semantics, support, and empirical moments."
+A,random_table,logpmf,scipy.stats.random_table.logpmf,6181,6254,74,Large-table validation and factorial reductions.,Numerical oracle plus row/column-sum validation.
+exclude,random_table,pmf,scipy.stats.random_table.pmf,6256,6294,39,Direct exp(logpmf) wrapper.,—
+B,random_table,mean,scipy.stats.random_table.mean,6296,6328,33,"Scalable outer product, but already a compact vectorized formula.",Exact margins-derived mean over rectangular shape grids.
+A,random_table,rvs,scipy.stats.random_table.rvs,6330,6376,47,Two sampling algorithms and nontrivial shape handling.,"Margins, seeds, and small-table exact distribution checks."
+A,uniform_direction,rvs,scipy.stats.uniform_direction.rvs,6627,6666,40,High-dimensional normalization and allocation-sensitive sampling.,"Norms, seeds, rotational moments, and projection tests."
+A,dirichlet_multinomial,logpmf,scipy.stats.dirichlet_multinomial.logpmf,6889,6912,24,Broadcast-heavy special-function kernel.,Numerical oracle over batched counts and concentration parameters.
+exclude,dirichlet_multinomial,pmf,scipy.stats.dirichlet_multinomial.pmf,6914,6931,18,Direct exp(logpmf) wrapper.,—
+exclude,dirichlet_multinomial,mean,scipy.stats.dirichlet_multinomial.mean,6933,6948,16,Tiny already-vectorized formula.,—
+B,dirichlet_multinomial,var,scipy.stats.dirichlet_multinomial.var,6950,6966,17,Vectorized formula is easy to verify but likely has low headroom.,Exact formula over category and broadcast grids.
+A,dirichlet_multinomial,cov,scipy.stats.dirichlet_multinomial.cov,6968,6990,23,Quadratic covariance construction over categories.,Exact covariance over category and broadcast grids.
+B,normal_inverse_gamma,rvs,scipy.stats.normal_inverse_gamma.rvs,7854,7884,31,Two-stage sampler is benchmarkable but mostly backend random draws.,"Seed semantics plus support, moments, and conditional checks."
+B,normal_inverse_gamma,logpdf,scipy.stats.normal_inverse_gamma.logpdf,7893,7917,25,Vectorized numerical kernel is benchmarkable but already compact.,"Numerical oracle over scalar, batch, and invalid parameter grids."
+exclude,normal_inverse_gamma,pdf,scipy.stats.normal_inverse_gamma.pdf,7926,7950,25,Duplicates logpdf semantics without adding a distinct workload.,—
+exclude,normal_inverse_gamma,mean,scipy.stats.normal_inverse_gamma.mean,7952,7974,23,Small broadcasting formula; logpdf is the stronger target.,—
+B,normal_inverse_gamma,var,scipy.stats.normal_inverse_gamma.var,7976,8000,25,Broadcasting formulas provide a low-headroom control task.,Exact formula including undefined-moment regimes.

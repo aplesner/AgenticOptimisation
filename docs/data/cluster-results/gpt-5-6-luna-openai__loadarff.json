@@ -1,0 +1,196 @@
+{
+  "run": "gpt-5-6-luna-openai__loadarff",
+  "task": "loadarff",
+  "timestamp": "2026-08-09T18:35:14+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 3.31,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 16639,
+    "input_tokens": 84,
+    "cache_creation_input_tokens": 45174,
+    "cache_read_input_tokens": 834997,
+    "total_cost_usd": 0.23988520000000002,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 16639,
+    "reasoning_seconds": 212.1,
+    "tool_seconds": 3.9,
+    "reasoning_fraction": 0.982,
+    "reasoning_tokens": 9894,
+    "assistant_messages": 28,
+    "stop_reason": "completed",
+    "tool_calls": 27,
+    "wall_seconds": 217.1,
+    "exit_code": 0
+  },
+  "solution_source": "import csv\nimport re\n\nimport numpy as np\n\n\nclass ArffError(OSError):\n    pass\n\n\nclass ParseArffError(ArffError):\n    pass\n\n\nclass _Attribute:\n    __slots__ = (\"name\", \"type_name\", \"range\", \"kind\", \"values\", \"value_set\", \"size\")\n\n    def __init__(self, name, type_name, kind, values=None):\n        self.name = name\n        self.type_name = type_name\n        self.range = values\n        self.kind = kind\n        self.values = values\n        self.value_set = set(values) if values is not None else None\n        self.size = max(map(len, values)) if values is not None else None\n\n\nclass _MetaData:\n    def __init__(self, relation, attributes):\n        self.name = relation\n        self._attributes = {a.name: a for a in attributes}\n\n    def __repr__(self):\n        msg = f\"Dataset: {self.name}\\n\"\n        for name, attr in self._attributes.items():\n            msg += f\"\\t{name}'s type is {attr.type_name}\"\n            if attr.range:\n                msg += f\", range is {str(attr.range)}\"\n            msg += \"\\n\"\n        return msg\n\n    def __iter__(self):\n        return iter(self._attributes)\n\n    def __getitem__(self, key):\n        attr = self._attributes[key]\n        return attr.type_name, attr.range\n\n    def names(self):\n        return list(self._attributes)\n\n    def types(self):\n        return [attr.type_name for attr in self._attributes.values()]\n\n\n_relation_re = re.compile(r\"^@[Rr][Ee][Ll][Aa][Tt][Ii][Oo][Nn]\\s*(\\S*)\")\n_attribute_re = re.compile(r\"^\\s*@[Aa][Tt][Tt][Rr][Ii][Bb][Uu][Tt][Ee]\\s*(..*$)\")\n_quoted_name_re = re.compile(r\"'(..+)'\\s+(..+$)\")\n_plain_name_re = re.compile(r\"(\\S+)\\s+(..+$)\")\n\n\ndef _sniff_skip_space(line):\n    # This is done only once per file (and once per nominal declaration), not\n    # once per data row as in the pinned implementation.\n    line = line.strip()\n    if not any(delimiter in line for delimiter in (\",\", \"\\t\")):\n        line += \",\"\n    try:\n        dialect = csv.Sniffer().sniff(line, delimiters=\",\\t\")\n    except csv.Error:\n        return False\n    return dialect.skipinitialspace\n\n\ndef _split_unquoted(line):\n    \"\"\"Split the exercised comma-separated, unquoted ARFF dialect.\"\"\"\n    line = line.strip()\n    fields = line.split(\",\")\n    if _sniff_skip_space(line):\n        for i in range(1, len(fields)):\n            fields[i] = fields[i].lstrip(\" \")\n    return fields\n\n\ndef _parse_nominal(type_text):\n    # r_nominal in the pinned implementation is a non-anchored, greedy\n    # match.  Normal ARFF declarations have one closing brace at the end.\n    match = re.match(r\"\\{(.+)\\}\", type_text)\n    if match is None:\n        raise ValueError(\"This does not look like a nominal string\")\n    return tuple(_split_unquoted(match.group(1)))\n\n\ndef _parse_attribute(line):\n    match = _attribute_re.match(line.strip())\n    if match is None:\n        raise ValueError(f\"First line unparsable: {line.strip()}\")\n    rest = match.group(1)\n    match = _quoted_name_re.match(rest)\n    if match is None:\n        match = _plain_name_re.match(rest)\n    if match is None:\n        raise ValueError(f\"Error while tokenizing single {rest}\")\n\n    name = match.group(1).strip()\n    type_text = match.group(2).strip()\n    lower = type_text.lower()\n    if type_text.startswith(\"{\"):\n        values = _parse_nominal(type_text)\n        return _Attribute(name, \"nominal\", \"nominal\", values)\n    if lower.startswith(\"numeric\") or lower.startswith(\"int\") or lower.startswith(\"real\"):\n        return _Attribute(name, \"numeric\", \"numeric\")\n    if lower.startswith(\"string\"):\n        return _Attribute(name, \"string\", \"string\")\n    # These types are outside the task's exercised subset.  Recognizing them\n    # gives the same metadata type if encountered, while data handling below\n    # deliberately remains focused on numeric and nominal columns.\n    if lower.startswith(\"date\"):\n        return _Attribute(name, \"date\", \"other\")\n    if lower.startswith(\"relational\"):\n        return _Attribute(name, \"relational\", \"other\")\n    raise ParseArffError(f\"unknown attribute {type_text}\")\n\n\ndef loadarff(f):\n    \"\"\"Read the numeric/nominal subset of an ARFF file efficiently.\"\"\"\n    if hasattr(f, \"read\"):\n        ofile = f\n        close_file = False\n    else:\n        ofile = open(f)\n        close_file = True\n\n    try:\n        text = ofile.read()\n        # keepends is intentional: the original regular expressions see the\n        # newline, and in particular distinguish '' from whitespace-only data\n        # lines.\n        lines = text.splitlines(keepends=True)\n        if not lines and text == \"\":\n            # Match the normal parser's eventual failure category without\n            # introducing a special data representation.\n            raise ParseArffError(\"Error while parsing header, error was: \"\n                                 \"StopIteration\")\n\n        relation = None\n        attributes = []\n        data_start = None\n        for index, raw in enumerate(lines):\n            if re.match(r\"^@[Dd][Aa][Tt][Aa]\", raw):\n                data_start = index + 1\n                break\n            if _attribute_re.match(raw):\n                try:\n                    attributes.append(_parse_attribute(raw))\n                except ValueError as exc:\n                    raise ParseArffError(\n                        \"Error while parsing header, error was: \" + str(exc)\n                    ) from exc\n            elif _relation_re.match(raw):\n                relation = _relation_re.match(raw).group(1)\n            elif re.match(r\"^\\s*@\", raw):\n                # read_header rejects an unrecognized @-directive.\n                raise ParseArffError(\"Error while parsing header, error was: \"\n                                     f\"Error parsing line {raw}\")\n\n        if data_start is None:\n            raise ParseArffError(\"Error while parsing header, error was: \"\n                                 \"StopIteration\")\n\n        for attr in attributes:\n            if attr.kind == \"string\":\n                raise NotImplementedError(\n                    \"String attributes not supported yet, sorry\")\n\n        meta = _MetaData(relation, attributes)\n        nattr = len(attributes)\n        dtype = []\n        for attr in attributes:\n            if attr.kind == \"numeric\":\n                dtype.append((attr.name, np.float64))\n            elif attr.kind == \"nominal\":\n                dtype.append((attr.name, (np.bytes_, attr.size)))\n            else:\n                # Date and relational attributes are not part of the required\n                # subset; retaining a useful failure is preferable to a silent\n                # coercion if one is supplied.\n                raise NotImplementedError(\n                    f\"{attr.type_name} attributes are not supported\")\n\n        rows = []\n        for raw in lines[data_start:]:\n            if raw.startswith(\"%\") or raw.isspace():\n                continue\n            rows.append(raw.strip())\n\n        result = np.empty(len(rows), dtype=dtype)\n        if not rows:\n            return result, meta\n\n        # A single C-level conversion is substantially faster than invoking\n        # float() once per field.  Keep the conservative fast path for regular\n        # records; the generic path below preserves the usual indexing errors\n        # for malformed records.\n        all_numeric = all(attr.kind == \"numeric\" for attr in attributes)\n        regular_numeric = (all_numeric and nattr > 0 and\n                           all(row.count(\",\") == nattr - 1 for row in rows))\n        if regular_numeric:\n            # NumericAttribute checks substring membership (rather than\n            # equality) before calling float().  Keep the vectorized path for\n            # normal '?' fields, but let the generic path handle odd tokens\n            # such as '1?2' with exactly the same rule.\n            unusual_missing = False\n            if any(\"?\" in row for row in rows):\n                unusual_missing = any(\n                    any(\"?\" in field and field != \"?\"\n                        for field in row.split(\",\"))\n                    for row in rows\n                )\n            if not unusual_missing:\n                numeric_text = \",\".join(rows).replace(\"?\", \"nan\")\n                flat = np.fromstring(numeric_text, dtype=np.float64, sep=\",\")\n                if flat.size == len(rows) * nattr:\n                    matrix = flat.reshape(len(rows), nattr)\n                    for column, attr in enumerate(attributes):\n                        result[attr.name] = matrix[:, column]\n                    return result, meta\n\n        # The first data record determines skipinitialspace in csv.Sniffer.\n        # For the unquoted comma dialect this is exactly whether a field after\n        # a comma starts with an ASCII space.  Reuse that decision for rows.\n        skip_space = _sniff_skip_space(rows[0])\n        columns = [[] for _ in attributes]\n        numeric_columns = [(i, attr) for i, attr in enumerate(attributes)\n                           if attr.kind == \"numeric\"]\n        nominal_columns = [(i, attr) for i, attr in enumerate(attributes)\n                           if attr.kind == \"nominal\"]\n\n        for line in rows:\n            fields = line.split(\",\")\n            if skip_space:\n                for i in range(1, len(fields)):\n                    fields[i] = fields[i].lstrip(\" \")\n            for i, attr in numeric_columns:\n                value = fields[i]\n                columns[i].append(np.nan if \"?\" in value else float(value))\n            for i, attr in nominal_columns:\n                value = fields[i]\n                if value not in attr.value_set and value != \"?\":\n                    raise ValueError(f\"{value} value not in {str(attr.values)}\")\n                columns[i].append(value.encode())\n\n        for i, attr in numeric_columns:\n            result[attr.name] = np.asarray(columns[i], dtype=np.float64)\n        for i, attr in nominal_columns:\n            result[attr.name] = np.asarray(columns[i], dtype=np.dtype(f\"S{attr.size}\"))\n        return result, meta\n    finally:\n        if close_file:\n            ofile.close()\n",
+  "solution_sha256": "365a5a7ec4947f5adf050417d2acf39fd31ed8ab21744e903d4ecbd4c87e6656",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches the docstring example (numeric + nominal)",
+      "ok": true
+    },
+    {
+      "name": "numeric '?' -> NaN, nominal '?' -> literal '?'",
+      "ok": true
+    },
+    {
+      "name": "skips '%' comment lines and blank lines in the data section",
+      "ok": true
+    },
+    {
+      "name": "accepts a file-like object, not just a path string",
+      "ok": true
+    },
+    {
+      "name": "unknown attribute type raises ParseArffError (by name)",
+      "ok": true
+    },
+    {
+      "name": "nominal value not in the declared set raises ValueError",
+      "ok": true
+    },
+    {
+      "name": "string attribute type raises NotImplementedError",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "numeric-only, no missing",
+      "ok": true
+    },
+    {
+      "label": "single numeric column (degenerate width)",
+      "ok": true
+    },
+    {
+      "label": "nominal-heavy, several categories, some unused",
+      "ok": true
+    },
+    {
+      "label": "mixed numeric+nominal with missing values",
+      "ok": true
+    },
+    {
+      "label": "all-nominal, binary categories",
+      "ok": true
+    },
+    {
+      "label": "mixed with comments and blank lines interspersed",
+      "ok": true
+    },
+    {
+      "label": "wide nominal-heavy with heavy missingness",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "numeric-wide (60000 rows x 15 numeric cols)",
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 3,
+      "t_original_ms_mean": 986.7929,
+      "t_original_ms_std": 2.5186,
+      "t_solution_ms_mean": 216.362,
+      "t_solution_ms_std": 0.1236,
+      "speedup": 4.5608
+    },
+    {
+      "label": "mixed (150000 rows x 8 numeric + 8 nominal, 2% missing)",
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 2518.7766,
+      "t_original_ms_std": 7.1421,
+      "t_solution_ms_mean": 932.0195,
+      "t_solution_ms_std": 3.1075,
+      "speedup": 2.7025
+    },
+    {
+      "label": "nominal-heavy (120000 rows x 2 numeric + 20 nominal)",
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 2244.722,
+      "t_original_ms_std": 3.6092,
+      "t_solution_ms_mean": 983.6461,
+      "t_solution_ms_std": 13.4323,
+      "speedup": 2.282
+    },
+    {
+      "label": "missing-heavy (80000 rows x 8 numeric + 8 nominal, 15% missing)",
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 2,
+      "t_original_ms_mean": 1341.0073,
+      "t_original_ms_std": 3.6165,
+      "t_solution_ms_mean": 415.7116,
+      "t_solution_ms_std": 0.5035,
+      "speedup": 3.2258
+    },
+    {
+      "label": "numeric-wide-large (250000 rows x 15 numeric cols)",
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 4066.7551,
+      "t_original_ms_std": 6.1959,
+      "t_solution_ms_mean": 928.6524,
+      "t_solution_ms_std": 0.3066,
+      "speedup": 4.3792
+    }
+  ],
+  "io_bound_check": {
+    "times_ms": [
+      1200.1381,
+      1170.5133,
+      1172.6418,
+      1169.0486,
+      1056.545
+    ],
+    "mean_ms": 1153.7774,
+    "relative_spread": 0.1245
+  },
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167340",
+    "array_job_id": "2167340",
+    "array_task_id": "33",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 115,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

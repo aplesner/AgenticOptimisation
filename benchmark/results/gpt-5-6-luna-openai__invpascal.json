@@ -1,0 +1,262 @@
+{
+  "run": "gpt-5-6-luna-openai__invpascal",
+  "task": "invpascal",
+  "timestamp": "2026-08-05T17:08:36+0200",
+  "python": "3.14.6",
+  "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "correct": true,
+  "score_geomean_speedup": 94.9834,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 11672,
+    "input_tokens": 90,
+    "cache_creation_input_tokens": 31022,
+    "cache_read_input_tokens": 537943,
+    "total_cost_usd": 0.16269379999999997,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 11672,
+    "reasoning_seconds": 168.2,
+    "tool_seconds": 263.6,
+    "reasoning_fraction": 0.39,
+    "reasoning_tokens": 6997,
+    "assistant_messages": 30,
+    "stop_reason": "completed",
+    "tool_calls": 29,
+    "wall_seconds": 433.2,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nfrom scipy.special import comb\n\n\ndef invpascal(n, kind='symmetric', exact=True):\n    if kind not in ['symmetric', 'lower', 'upper']:\n        raise ValueError(\"'kind' must be 'symmetric', 'lower' or 'upper'.\")\n\n    if exact:\n        # The inverse of the lower Pascal matrix has entries\n        # (-1)**(i-j) * C(i, j).  Build it with Pascal's recurrence.  This\n        # keeps the exact path at O(n**2), while also avoiding scalar calls to\n        # scipy.special.comb.\n        a = np.zeros((n, n), dtype=object if n > 34 else np.int64)\n        if n:\n            a[0, 0] = 1\n            for i in range(1, n):\n                a[i, 0] = -a[i - 1, 0]\n                a[i, 1:i + 1] = a[i - 1, :i] - a[i - 1, 1:i + 1]\n        if kind == 'symmetric':\n            # For P = L L.T, inv(P) = inv(L).T @ inv(L).\n            return a.T @ a\n        if kind == 'upper':\n            return a.T\n        return a\n\n    # The original symmetric implementation allocates before doing any\n    # arithmetic; retain its negative-dimension exception behavior.\n    if kind == 'symmetric' and n < 0:\n        np.empty((n, n), dtype=np.float64)\n\n    # The same construction can be vectorized for the floating-point path.\n    l = comb(*np.ogrid[:n, :n])\n    signs = (-1.0) ** np.arange(n)\n    a = l * signs[:, None] * signs[None, :]\n    if kind == 'symmetric':\n        return a.T @ a\n    if kind == 'upper':\n        return a.T\n    return a\n",
+  "solution_sha256": "eb16d361173ddb21d6e523686edcc82b63392faf7abada43ff1077a994d3533b",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: invpascal(5)",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: invpascal(5, kind='lower', exact=False)",
+      "ok": true
+    },
+    {
+      "name": "invalid `kind` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (symmetric) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (lower) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "int64<->object dtype boundary at n=34/35",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "n": 0,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=0 symmetric exact-int",
+      "ok": true
+    },
+    {
+      "n": 0,
+      "kind": "lower",
+      "exact": false,
+      "label": "n=0 lower float",
+      "ok": true
+    },
+    {
+      "n": 1,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=1 upper exact-int",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "kind": "symmetric",
+      "exact": false,
+      "label": "n=2 symmetric float",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=2 lower exact-int",
+      "ok": true
+    },
+    {
+      "n": 5,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=5 symmetric (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 5,
+      "kind": "lower",
+      "exact": false,
+      "label": "n=5 lower float (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=34 symmetric int64 boundary",
+      "ok": true
+    },
+    {
+      "n": 35,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=35 symmetric object boundary",
+      "ok": true
+    },
+    {
+      "n": 9,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=9 upper exact-int",
+      "ok": true
+    },
+    {
+      "n": 17,
+      "kind": "symmetric",
+      "exact": false,
+      "label": "n=17 symmetric float",
+      "ok": true
+    },
+    {
+      "n": 25,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=25 lower exact-int",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=34 upper int64 boundary",
+      "ok": true
+    },
+    {
+      "n": 35,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=35 lower object boundary",
+      "ok": true
+    },
+    {
+      "n": 60,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=60 symmetric object dtype",
+      "ok": true
+    },
+    {
+      "n": 60,
+      "kind": "upper",
+      "exact": false,
+      "label": "n=60 upper float",
+      "ok": true
+    },
+    {
+      "n": 90,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=90 lower object dtype",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 150,
+      "kind": "symmetric",
+      "reps": 7,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1602.1314,
+      "t_original_ms_std": 6.1535,
+      "t_solution_ms_mean": 81.6492,
+      "t_solution_ms_std": 0.3392,
+      "speedup": 19.6221,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 170,
+      "kind": "symmetric",
+      "reps": 4,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2756.3321,
+      "t_original_ms_std": 3.4219,
+      "t_solution_ms_mean": 125.3873,
+      "t_solution_ms_std": 0.068,
+      "speedup": 21.9825,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 185,
+      "kind": "symmetric",
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3972.7682,
+      "t_original_ms_std": 6.7212,
+      "t_solution_ms_mean": 167.4936,
+      "t_solution_ms_std": 0.1467,
+      "speedup": 23.7189,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 600,
+      "kind": "lower",
+      "reps": 103,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1603.5862,
+      "t_original_ms_std": 1.17,
+      "t_solution_ms_mean": 4.6415,
+      "t_solution_ms_std": 0.0237,
+      "speedup": 345.4865,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 675,
+      "kind": "lower",
+      "reps": 81,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2471.3321,
+      "t_original_ms_std": 2.1348,
+      "t_solution_ms_mean": 5.9074,
+      "t_solution_ms_std": 0.033,
+      "speedup": 418.3445,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 750,
+      "kind": "lower",
+      "reps": 65,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3675.8226,
+      "t_original_ms_std": 1.4216,
+      "t_solution_ms_mean": 7.402,
+      "t_solution_ms_std": 0.0581,
+      "speedup": 496.5955,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    }
+  ]
+}

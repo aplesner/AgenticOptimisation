@@ -1,0 +1,257 @@
+{
+  "run": "kimi-k3-pi__floater-hormann",
+  "task": "floater-hormann",
+  "timestamp": "2026-08-09T17:44:03+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 813.6284,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 17534,
+    "input_tokens": 80824,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 353280,
+    "total_cost_usd": 0.611466,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 17534,
+    "reasoning_seconds": 387.5,
+    "tool_seconds": 104.8,
+    "reasoning_fraction": 0.787,
+    "reasoning_tokens": 8832,
+    "assistant_messages": 18,
+    "stop_reason": "completed",
+    "tool_calls": 17,
+    "wall_seconds": 493.2,
+    "exit_code": 0
+  },
+  "solution_source": "\"\"\"Fast Floater-Hormann barycentric weight computation.\n\nReimplements the weight step of ``scipy.interpolate.FloaterHormannInterpolator``\n(Floater & Hormann 2007, eqn. 18) in a fully vectorized way:\n\n    w_k = (-1)^(k-d) * sum_{i in J_k} prod_{j=i, j != k}^{i+d} 1 / |x_k - x_j|,\n\n    J_k = { i in [0, n-d) : k - d <= i <= k }.\n\nSince ``x`` is strictly increasing, every factor |x[i+m] - x[i+j]| is a lag-l\ndifference ``L_l[p] = x[p+l] - x[p]`` with l = |m-j| and p = i + min(m, j).\nFor a fixed lag l and window-start offset t = m - l (case j < m) or t = m\n(case j > m), the factor is ``L_l[i + t]`` -- i.e. a sliding window over\n``L_l``.  Hence the whole (offset x window-start) product table is built with\ntwo broadcast multiplies per lag, and the per-k sums become shifted adds.\n\"\"\"\n\nimport operator\n\nimport numpy as np\n\n\ndef floater_hormann_weights(x, d=3):\n    d = operator.index(d)\n    n = len(x)\n    if not (0 <= d < n):\n        raise ValueError(\"`d` must satisfy 0 <= d < n\")\n\n    z = np.asarray(x)\n    if z.dtype != np.float64:\n        z = z.astype(np.float64)\n\n    m = d + 1          # window size\n    nw = n - d         # number of windows (>= 1 since d < n)\n\n    w = np.zeros(n, dtype=np.float64)\n    swv = np.lib.stride_tricks.sliding_window_view\n\n    # Process window starts in blocks so the (m, block) product table stays\n    # bounded in memory even for large d * n (normally a single block).\n    block = max(1, (1 << 21) // m)\n    for bi in range(0, nw, block):\n        bs = min(block, nw - bi)\n\n        # P[m_off, i] = prod_{j != m_off} |z[bi+i+m_off] - z[bi+i+j]|\n        P = np.ones((m, bs), dtype=np.float64)\n        for l in range(1, m):\n            # Lag-l differences covering offsets t in [0, d-l]:\n            # a[i + t] = z[bi + i + t + l] - z[bi + i + t]\n            a = z[bi + l:bi + l + bs + d - l] - z[bi:bi + bs + d - l]\n            V = swv(a, bs)          # V[t, i] = a[i + t], shape (d-l+1, bs)\n            P[l:] *= V              # rows m_off = l+t  (case j = m_off - l)\n            P[:m - l] *= V          # rows m_off = t    (case j = m_off + l)\n        B = 1.0 / P\n\n        # Window bi+i contributes B[m_off, i] to weight w[bi + i + m_off].\n        for m_off in range(m):\n            w[bi + m_off:bi + m_off + bs] += B[m_off]\n\n    # Multiply by (-1)^(k-d): parity of (k-d) equals parity of (k+d).\n    if d % 2:\n        w[0::2] = -w[0::2]\n    else:\n        w[1::2] = -w[1::2]\n\n    return w\n",
+  "solution_sha256": "089b3b6b87b9414377299a4923b21896391777808dde16e9ceeee1ac9325119e",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.interpolate.FloaterHormannInterpolator",
+      "FloaterHormannInterpolator"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "returns shape (n,) float64 array",
+      "ok": true
+    },
+    {
+      "name": "default d=3 matches explicit d=3",
+      "ok": true
+    },
+    {
+      "name": "matches pinned weights on a small example (n=30, d=3)",
+      "ok": true
+    },
+    {
+      "name": "weights are deterministic (independent of any hidden y state)",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=1, d=0",
+      "ok": true
+    },
+    {
+      "label": "n=2, d=0",
+      "ok": true
+    },
+    {
+      "label": "n=2, d=1",
+      "ok": true
+    },
+    {
+      "label": "n=4, d=3 (single window)",
+      "ok": true
+    },
+    {
+      "label": "n=10, d=0",
+      "ok": true
+    },
+    {
+      "label": "n=10, d=1",
+      "ok": true
+    },
+    {
+      "label": "n=10, d=3 (default)",
+      "ok": true
+    },
+    {
+      "label": "n=10, d=9 (single window, max d)",
+      "ok": true
+    },
+    {
+      "label": "n=50, d=3 (default)",
+      "ok": true
+    },
+    {
+      "label": "n=50, d=5",
+      "ok": true
+    },
+    {
+      "label": "n=137, d=3 (default, odd n)",
+      "ok": true
+    },
+    {
+      "label": "n=500, d=3 (default)",
+      "ok": true
+    },
+    {
+      "label": "n=500, d=8",
+      "ok": true
+    },
+    {
+      "label": "n=2000, d=3 (default, larger n)",
+      "ok": true
+    },
+    {
+      "label": "n=2000, d=50 (larger d)",
+      "ok": true
+    },
+    {
+      "label": "d == n -> ValueError",
+      "ok": true
+    },
+    {
+      "label": "d < 0 -> ValueError",
+      "ok": true
+    },
+    {
+      "label": "d >> n -> ValueError",
+      "ok": true
+    },
+    {
+      "label": "d is a float -> TypeError (operator.index)",
+      "ok": true
+    },
+    {
+      "label": "non-integral float d -> TypeError",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=200",
+      "n": 200,
+      "d": 3,
+      "scored": true,
+      "reps": 1960,
+      "reps_orig": 29,
+      "t_original_ms_mean": 17.6797,
+      "t_original_ms_std": 0.019,
+      "t_solution_ms_mean": 0.1797,
+      "t_solution_ms_std": 0.0002,
+      "speedup": 98.3643,
+      "note": "wall-clock per FloaterHormannInterpolator(x, y, d) construction call"
+    },
+    {
+      "label": "n=1000",
+      "n": 1000,
+      "d": 3,
+      "scored": true,
+      "reps": 1855,
+      "reps_orig": 6,
+      "t_original_ms_mean": 90.0315,
+      "t_original_ms_std": 0.7538,
+      "t_solution_ms_mean": 0.2101,
+      "t_solution_ms_std": 0.0008,
+      "speedup": 428.4896,
+      "note": "wall-clock per FloaterHormannInterpolator(x, y, d) construction call"
+    },
+    {
+      "label": "n=5000",
+      "n": 5000,
+      "d": 3,
+      "scored": true,
+      "reps": 1500,
+      "reps_orig": 2,
+      "t_original_ms_mean": 447.775,
+      "t_original_ms_std": 0.7989,
+      "t_solution_ms_mean": 0.3006,
+      "t_solution_ms_std": 0.0004,
+      "speedup": 1489.6488,
+      "note": "wall-clock per FloaterHormannInterpolator(x, y, d) construction call"
+    },
+    {
+      "label": "n=20000",
+      "n": 20000,
+      "d": 3,
+      "scored": true,
+      "reps": 657,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1797.6148,
+      "t_original_ms_std": 6.6949,
+      "t_solution_ms_mean": 0.6304,
+      "t_solution_ms_std": 0.0006,
+      "speedup": 2851.7355,
+      "note": "wall-clock per FloaterHormannInterpolator(x, y, d) construction call"
+    },
+    {
+      "label": "n=50000",
+      "n": 50000,
+      "d": 3,
+      "scored": true,
+      "reps": 264,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4506.3695,
+      "t_original_ms_std": 7.5818,
+      "t_solution_ms_mean": 2.2629,
+      "t_solution_ms_std": 0.001,
+      "speedup": 1991.4047,
+      "note": "wall-clock per FloaterHormannInterpolator(x, y, d) construction call"
+    },
+    {
+      "label": "large-d-guard (n=800, d=400)",
+      "n": 800,
+      "d": 400,
+      "scored": false,
+      "reps": 7,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4010.287,
+      "t_original_ms_std": 11.1527,
+      "t_solution_ms_mean": 72.8663,
+      "t_solution_ms_std": 0.0171,
+      "speedup": 55.0363,
+      "note": "wall-clock per FloaterHormannInterpolator(x, y, d) construction call; unscored regression guard (large d)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167351",
+    "array_job_id": "2167340",
+    "array_task_id": "6",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 72,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

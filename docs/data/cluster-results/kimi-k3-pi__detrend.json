@@ -1,0 +1,284 @@
+{
+  "run": "kimi-k3-pi__detrend",
+  "task": "detrend",
+  "timestamp": "2026-08-09T17:37:03+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 8.9347,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 25016,
+    "input_tokens": 54330,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 457728,
+    "total_cost_usd": 0.6755484000000002,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 25016,
+    "reasoning_seconds": 592.7,
+    "tool_seconds": 6.2,
+    "reasoning_fraction": 0.99,
+    "reasoning_tokens": 17560,
+    "assistant_messages": 19,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 20,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast drop-in replacement for scipy.signal.detrend.\n\nThe linear path replaces the per-segment general-purpose\n``scipy.linalg.lstsq`` driver with a closed-form two-column least squares\nfit.  For a design matrix ``A = [x, 1]`` the least-squares residual is the\nunique projection onto the orthogonal complement of ``col(A)``, so\ncentering the x-column gives the identical residual (up to floating-point\nrounding) at a tiny fraction of the cost:\n\n    slope = <t, y - mean(y)> / <t, t>,   t = x - mean(x)\n    resid = y - mean(y) - t * slope\n\nMultiple breakpoints are handled fully vectorised with\n``np.add.reduceat`` instead of a Python loop calling ``lstsq`` once per\nsegment.\n\"\"\"\n\nimport numpy as np\n\n__all__ = ['detrend']\n\n\ndef _lstsq_fallback(newdata, bp, dtype):\n    \"\"\"Faithful port of the pinned per-segment loop (used only for\n    breakpoint inputs that are negative or non-integer, where the pinned\n    implementation has unusual behaviour that we reproduce exactly).\"\"\"\n    from scipy import linalg\n    for m in range(len(bp) - 1):\n        Npts = bp[m + 1] - bp[m]\n        A = np.ones((Npts, 2), dtype)\n        A[:, 0] = np.arange(1, Npts + 1, dtype=dtype) / Npts\n        sl = slice(bp[m], bp[m + 1])\n        coef, resids, rank, s = linalg.lstsq(A, newdata[sl])\n        newdata[sl] = newdata[sl] - A @ coef\n    return newdata\n\n\ndef detrend(data, axis=-1, type='linear', bp=0, overwrite_data=False):\n    if type not in ['linear', 'l', 'constant', 'c']:\n        raise ValueError(\"Trend type must be 'linear' or 'constant'.\")\n\n    data = np.asarray(data)\n    dtype = data.dtype.char\n    if dtype not in 'dfDF':\n        dtype = 'd'\n    if type in ['constant', 'c']:\n        ret = data - np.mean(data, axis, keepdims=True)\n        return ret\n\n    dshape = data.shape\n    N = dshape[axis]\n    bp = np.asarray(bp)\n    bp = np.sort(np.unique(np.concatenate(np.atleast_1d(0, bp, N))))\n    if np.any(bp > N):\n        raise ValueError(\"Breakpoints must be less than length \"\n                         \"of data along given axis.\")\n\n    # Restructure data so that axis is along first dimension and\n    #  all other dimensions are collapsed into second dimension\n    rnk = len(dshape)\n    if axis < 0:\n        axis = axis + rnk\n    newdata = np.moveaxis(data, axis, 0)\n    newdata_shape = newdata.shape\n    newdata = newdata.reshape(N, -1)\n\n    if newdata.dtype.char not in 'dfDF':\n        newdata = newdata.astype(dtype)\n\n    if N == 0:\n        # No segments; nothing to fit.  (Also avoids warnings from\n        # reductions over an empty axis.)\n        out = newdata.copy()\n    elif bp.dtype.kind not in 'iu' or bp[0] < 0:\n        # Oddball breakpoint inputs: reproduce the pinned behaviour\n        # (including its exceptions) exactly.\n        out = newdata.copy()\n        _lstsq_fallback(out, bp, dtype)\n    elif newdata.shape[1] == 0:\n        # The pinned code calls lstsq with a zero-column right-hand side,\n        # which fails inside LAPACK with a ValueError.\n        raise ValueError(\"incompatible dimensions\")\n    else:\n        out = _linear_detrend(newdata, bp, N)\n\n    # Put data back in original shape.\n    out = out.reshape(newdata_shape)\n    ret = np.moveaxis(out, 0, axis)\n    return ret\n\n\ndef _linear_detrend(v, bp, N):\n    \"\"\"v: (N, M) array with dtype in dfDF. bp: sorted unique int breakpoints\n    including 0 and N, all in [0, N]. Returns the detrended (N, M) array.\"\"\"\n    rdtype = np.float32 if v.dtype.char in 'fF' else np.float64\n    nseg = bp.shape[0] - 1\n\n    if nseg == 1:\n        # Single segment covering the whole axis (the common case).\n        t = np.arange(1, N + 1, dtype=rdtype) / N\n        t -= (N + 1) / (2.0 * N)\n        Sxx = (N * N - 1) / (12.0 * N)  # == <t, t>\n        ym = v.mean(axis=0)\n        out = v - ym\n        num = t @ out  # == <t, y - mean(y)>\n        if Sxx == 0.0:  # N == 1\n            return out\n        slope = num / Sxx\n        out -= t[:, None] * slope\n        return out\n\n    # --- multiple segments, vectorised over segments ---\n    starts = bp[:-1]\n    seglens = np.diff(bp)  # all >= 1\n\n    # Per-position demeaned abscissa within its segment.\n    pos = np.arange(N)\n    lo = np.repeat(starts, seglens)\n    npts = np.repeat(seglens, seglens)\n    t = (pos - lo + 1) / npts\n    t -= (npts + 1) / (2.0 * npts)\n    t = t.astype(rdtype, copy=False)\n\n    seglens_r = seglens.astype(rdtype)\n    sums = np.add.reduceat(v, starts, axis=0)\n    ym = sums / seglens_r[:, None]\n    out = v - np.repeat(ym, seglens, axis=0)\n\n    num = np.add.reduceat(out * t[:, None], starts, axis=0)\n    Sxx = ((seglens * seglens - 1) / (12.0 * seglens)).astype(rdtype)\n    slope = np.zeros_like(num)\n    np.divide(num, Sxx[:, None], out=slope, where=(Sxx != 0)[:, None])\n\n    out -= t[:, None] * np.repeat(slope, seglens, axis=0)\n    return out\n",
+  "solution_sha256": "cc598f09f8712676107d3d3c499861b508add28720e7d4bef779a1db73eedf2d",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.detrend"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a default (bp=0, type='linear') call",
+      "ok": true
+    },
+    {
+      "name": "matches on an explicit multi-breakpoint call",
+      "ok": true
+    },
+    {
+      "name": "matches on a type='constant' call",
+      "ok": true
+    },
+    {
+      "name": "matches on an axis=0 call",
+      "ok": true
+    },
+    {
+      "name": "invalid `type` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "bp beyond data length raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "N=0 empty, linear default bp -> raises",
+      "ok": true
+    },
+    {
+      "label": "N=0 empty, constant",
+      "ok": true
+    },
+    {
+      "label": "N=1 single point, linear default",
+      "ok": true
+    },
+    {
+      "label": "N=1 single point, constant",
+      "ok": true
+    },
+    {
+      "label": "N=2 two points, linear default",
+      "ok": true
+    },
+    {
+      "label": "basic 1-D linear, default bp=0",
+      "ok": true
+    },
+    {
+      "label": "basic 1-D constant",
+      "ok": true
+    },
+    {
+      "label": "explicit type='l' alias",
+      "ok": true
+    },
+    {
+      "label": "explicit type='c' alias",
+      "ok": true
+    },
+    {
+      "label": "invalid type raises",
+      "ok": true
+    },
+    {
+      "label": "explicit bp list [7,13] on N=20",
+      "ok": true
+    },
+    {
+      "label": "unsorted duplicate bp on N=20",
+      "ok": true
+    },
+    {
+      "label": "scalar (non-list) bp=5 on N=10",
+      "ok": true
+    },
+    {
+      "label": "bp beyond N raises",
+      "ok": true
+    },
+    {
+      "label": "many breakpoints on N=500 (nseg=20)",
+      "ok": true
+    },
+    {
+      "label": "breakpoints with a length-1 segment",
+      "ok": true
+    },
+    {
+      "label": "2-D axis=-1 default bp",
+      "ok": true
+    },
+    {
+      "label": "2-D axis=0 with bp",
+      "ok": true
+    },
+    {
+      "label": "2-D axis=-1 constant",
+      "ok": true
+    },
+    {
+      "label": "3-D axis=1 (middle) with bp",
+      "ok": true
+    },
+    {
+      "label": "3-D negative axis=-2 with bp",
+      "ok": true
+    },
+    {
+      "label": "dtype float32",
+      "ok": true
+    },
+    {
+      "label": "dtype complex128 with bp",
+      "ok": true
+    },
+    {
+      "label": "dtype complex64",
+      "ok": true
+    },
+    {
+      "label": "integer input promotes to float64",
+      "ok": true
+    },
+    {
+      "label": "overwrite_data=True matches values",
+      "ok": true
+    },
+    {
+      "label": "overwrite_data=False matches values",
+      "ok": true
+    },
+    {
+      "label": "wide multi-column, bp=0",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "bp0-1ch (N=200000)",
+      "kind": "bp0",
+      "scored": true,
+      "reps_orig": 49,
+      "reps": 221,
+      "t_original_ms_mean": 7.9631,
+      "t_original_ms_std": 0.203,
+      "t_solution_ms_mean": 1.5423,
+      "t_solution_ms_std": 0.0021,
+      "speedup": 5.1631
+    },
+    {
+      "label": "bp0-multich (128 x 20000)",
+      "kind": "bp0",
+      "scored": true,
+      "reps_orig": 8,
+      "reps": 13,
+      "t_original_ms_mean": 102.108,
+      "t_original_ms_std": 1.1959,
+      "t_solution_ms_mean": 21.9635,
+      "t_solution_ms_std": 0.0276,
+      "speedup": 4.649
+    },
+    {
+      "label": "multiseg-few (seg_len=500, nseg=50)",
+      "kind": "multiseg",
+      "scored": true,
+      "reps_orig": 45,
+      "reps": 753,
+      "t_original_ms_mean": 7.9644,
+      "t_original_ms_std": 0.1028,
+      "t_solution_ms_mean": 0.5877,
+      "t_solution_ms_std": 0.0014,
+      "speedup": 13.5517
+    },
+    {
+      "label": "multiseg-many (seg_len=500, nseg=500)",
+      "kind": "multiseg",
+      "scored": true,
+      "reps_orig": 7,
+      "reps": 113,
+      "t_original_ms_mean": 77.8155,
+      "t_original_ms_std": 0.0535,
+      "t_solution_ms_mean": 3.9578,
+      "t_solution_ms_std": 0.0106,
+      "speedup": 19.6613
+    },
+    {
+      "label": "multiseg-very-many (seg_len=500, nseg=2000)",
+      "kind": "multiseg",
+      "scored": true,
+      "reps_orig": 2,
+      "reps": 15,
+      "t_original_ms_mean": 312.8183,
+      "t_original_ms_std": 0.1924,
+      "t_solution_ms_mean": 35.1365,
+      "t_solution_ms_std": 0.1273,
+      "speedup": 8.903
+    },
+    {
+      "label": "constant-guard (N=500000)",
+      "kind": "constant",
+      "scored": false,
+      "reps_orig": 1000,
+      "reps": 1000,
+      "t_original_ms_mean": 0.4519,
+      "t_original_ms_std": 0.0001,
+      "t_solution_ms_mean": 0.4481,
+      "t_solution_ms_std": 0.0004,
+      "speedup": 1.0086
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167344",
+    "array_job_id": "2167340",
+    "array_task_id": "2",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 26,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

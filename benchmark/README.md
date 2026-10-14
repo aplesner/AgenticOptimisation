@@ -10,12 +10,19 @@ judged on the *distribution* of samples: two-sample Kolmogorov–Smirnov tests
 on the empirical CDFs of 1-D projections (onto `mu` and onto random
 directions) across a grid of `(dim, kappa)`.
 
+The original publication dataset remains RVS-only. A reviewed inventory for extending
+the benchmark to other methods in the pinned SciPy source is available in
+[`candidates/`](candidates/): 73 non-vMF public methods were screened, yielding
+27 Tier A and 21 Tier B candidates. The first generalized pilot,
+`multinomial-cov`, is runnable; the remaining entries are planning targets.
+
 ## Layout
 
 ```
 original/multivariate.py     pinned reference (full scipy file, given to the agent)
 benchmark/
-  task/PROMPT.md             the task the agent receives
+  task/<task>/PROMPT.md      task-specific agent contracts
+  candidates/                reviewed future-task inventory from pinned SciPy sources
   Dockerfile                 python3.12 + numpy + scipy + torch + Claude Code + Codex
   harness/run_agent.sh       LOCAL default: build image (if SANDBOX=container) + run the
                              agent phase only — no verify. Produces the run bundle.
@@ -33,7 +40,12 @@ benchmark/
   verifier/memprobe.py       subprocess peak-RSS probe
   verifier/refload.py        loads the pinned file / the solution in isolation
   verifier/reference_numpy.py numpy Householder sampler (size calibration only)
+  harness/sweep.sh           run one config over many tasks, N at a time, with retries
+  harness/launch_v2.sh       the v2 pack: 35 wide tasks x 3 models, unbudgeted
+  harness/smoke_test.sh      asserts a run bundle is well-formed; run before a pack
   leaderboard.py             renders results/*.json → LEADERBOARD.html
+                             (--suite rvs|rvs-family|wide35|all|t1,t2,... picks
+                             the scored task set; unsolved tasks count as 1.00x)
   runs/<name>/               per-run workspace + logs + run_meta.json (gitignored)
   results/<name>.json        one result per run (committed)
 ```
@@ -100,7 +112,8 @@ a **model** — they're independent knobs. Supported harnesses today:
 |---------|----------|-----------------|------|--------|
 | `claude-code` (default) | anthropic | claude-sonnet-5, claude-sonnet-4-6, claude-haiku-4-5 | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | fully supported |
 | `codex` | openrouter | openai/gpt-5.6-terra, openai/gpt-5.6-luna, openai/gpt-5.6-sol | `OPENROUTER_API_KEY` | fully supported |
-| `pi` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it, z-ai/glm-5.2 | `OPENROUTER_API_KEY` | fully supported |
+| `pi` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it, z-ai/glm-5.2, moonshotai/kimi-k3, deepseek/deepseek-v4-flash-0731 | `OPENROUTER_API_KEY` | fully supported |
+| `pi` | openai | gpt-5.6-luna | `OPENAI_API_KEY` | fully supported |
 | `cline` | openrouter | qwen/qwen3.6-35b-a3b, nvidia/nemotron-3-ultra-550b-a55b, google/gemma-4-31b-it | `OPENROUTER_API_KEY` | fully supported |
 
 `claude-code` and `codex` are baked into the benchmark image; `pi` and
@@ -120,6 +133,25 @@ codex is still available: set `PROVIDER=openai` (or leave it unset) and run
 default 30): on a budget stop the harness is first sent SIGINT and given this
 window to flush its final usage event before a hard kill, so tokens and cost
 are still captured when the CLI supports a graceful shutdown.
+
+`--tool-stall-seconds` (knob `TOOL_STALL_SECONDS`, default 600) is the stall
+guard: a single tool call still executing after this long has its child
+processes killed, so the harness returns an error to the model and the run
+continues instead of one hung command draining the whole clock. `pi` has no
+per-tool-call timeout of its own, and without this a hang is indistinguishable
+from a slow model — it reports `time_budget_exceeded` either way. Keep the
+threshold well above the slowest legitimate tool call: agents here run their
+own timing loops, which take minutes. `--max-tool-stalls` (default 25) stops a
+run that is stalling repeatedly. Kills are recorded in `agent_stats.json` as
+`tool_stalls` / `tool_stall_events`; a non-zero count means the run was
+assisted, uniformly and automatically, and should be read as such.
+
+The agent phase is allowed to fail without destroying the run bundle:
+`run_agent.sh` always writes `run_meta.json` (with `agent_exit_status`) even
+when the agent exits non-zero, then propagates that status so `sweep.sh` can
+retry. A transient provider error mid-session — an upstream 520, say — used to
+abort the script before that write, leaving a run with a good `solution.py`
+that no verifier could be chosen for.
 
 ### Config files
 

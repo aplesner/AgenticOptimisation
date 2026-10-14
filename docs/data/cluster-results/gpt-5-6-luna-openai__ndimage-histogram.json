@@ -1,0 +1,228 @@
+{
+  "run": "gpt-5-6-luna-openai__ndimage-histogram",
+  "task": "ndimage-histogram",
+  "timestamp": "2026-08-09T11:14:59+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 4.4616,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 23108,
+    "input_tokens": 153,
+    "cache_creation_input_tokens": 65684,
+    "cache_read_input_tokens": 2186850,
+    "total_cost_usd": 0.43959100000000007,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 23108,
+    "reasoning_seconds": 325.8,
+    "tool_seconds": 10.8,
+    "reasoning_fraction": 0.968,
+    "reasoning_tokens": 10459,
+    "assistant_messages": 51,
+    "stop_reason": "completed",
+    "tool_calls": 50,
+    "wall_seconds": 338.1,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\n\n\ndef histogram(input, min, max, bins, labels=None, index=None):\n    _bins = np.linspace(min, max, bins + 1)\n\n    def _hist(vals):\n        return np.histogram(vals, _bins)[0]\n\n    as_scalar = np.isscalar(index)\n    input = np.asarray(input)\n\n    if labels is None:\n        if index is not None:\n            raise ValueError(\"index without defined labels\")\n        return _hist(input.ravel())\n\n    labels = np.asarray(labels)\n    try:\n        input, labels = np.broadcast_arrays(input, labels)\n    except ValueError as e:\n        raise ValueError(\"input and labels must have the same shape \"\n                         \"(excepting dimensions with width 1)\") from e\n\n    if index is None:\n        return _hist(input[labels > 0])\n\n    index = np.atleast_1d(index)\n    if np.any(index.astype(labels.dtype).astype(index.dtype) != index):\n        raise ValueError(f\"Cannot convert index values from <{index.dtype}> to \"\n                         f\"<{labels.dtype}> (labels' type) without loss of precision\")\n\n    index = index.astype(labels.dtype)\n    lo = index.min()\n    hi = index.max()\n    mask = (labels >= lo) & (labels <= hi)\n    selected_labels = labels[mask].ravel()\n    selected_input = input[mask].ravel()\n\n    # Assign every selected value to a bin in one pass.  The extra bin is a\n    # sentinel for values outside the requested range; it also lets us tell a\n    # present label with no in-range values from a label that is absent.\n    if (np.issubdtype(labels.dtype, np.integer)\n            and selected_labels.size\n            and selected_labels.min() >= 0):\n        selected_labels = selected_labels.astype(np.intp, copy=False)\n        label_count = int(selected_labels.max()) + 1\n        groups = selected_labels\n        unique_labels = None\n    elif selected_labels.size:\n        unique_labels, groups = np.unique(selected_labels, return_inverse=True)\n        label_count = unique_labels.size\n    else:\n        unique_labels = None\n        groups = None\n        label_count = 0\n\n    temp = np.empty(index.shape, object)\n    temp[:] = None\n\n    if label_count:\n        bin_numbers = np.searchsorted(_bins, selected_input, side='right') - 1\n        bin_numbers[selected_input == _bins[-1]] = bins - 1\n        in_range = (bin_numbers >= 0) & (bin_numbers < bins)\n        bin_codes = np.where(in_range, bin_numbers, bins)\n        stride = bins + 1\n        encoded = np.bincount(groups * stride + bin_codes,\n                              minlength=label_count * stride)\n        encoded = encoded.reshape(label_count, stride)\n        counts = encoded[:, :bins]\n        present = (encoded[:, bins] != 0) | (counts.sum(axis=1) != 0)\n\n        if unique_labels is None:\n            requested = index.astype(np.intp, copy=False)\n            valid = ((requested >= 0) & (requested < label_count))\n            safe_requested = np.where(valid, requested, 0)\n            valid &= present[safe_requested]\n        else:\n            requested = np.searchsorted(unique_labels, index)\n            valid = requested < label_count\n            safe_requested = np.where(valid, requested, 0)\n            valid &= unique_labels[safe_requested] == index\n\n        if np.any(valid):\n            # Preserve np.histogram's validation and exception behavior for\n            # the paths on which the pinned implementation invokes it.\n            _hist(np.empty(0, dtype=input.dtype))\n            selected_counts = counts[safe_requested].reshape(-1, bins)\n            temp.reshape(-1)[:] = [row if is_valid else None\n                                    for row, is_valid in zip(selected_counts,\n                                                             valid.ravel())]\n\n    output = temp\n    if as_scalar:\n        output = output[0]\n    return output\n",
+  "solution_sha256": "701d997f5bd81a08e09ff15af3f181adc7da3de03b50b12527e5ffcfd2f1d6b1",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: histogram(a, 0, 1, 10)",
+      "ok": true
+    },
+    {
+      "name": "labels=None matches a plain np.histogram-style call",
+      "ok": true
+    },
+    {
+      "name": "matches on the realistic labels=+index= call shape",
+      "ok": true
+    },
+    {
+      "name": "index without labels raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "no-labels-no-index",
+      "ok": true
+    },
+    {
+      "label": "labels-no-index",
+      "ok": true
+    },
+    {
+      "label": "labels-scalar-index",
+      "ok": true
+    },
+    {
+      "label": "labels-scalar-index-numpy-int",
+      "ok": true
+    },
+    {
+      "label": "labels-list-index",
+      "ok": true
+    },
+    {
+      "label": "labels-index-missing-label",
+      "ok": true
+    },
+    {
+      "label": "labels-full-index-range",
+      "ok": true
+    },
+    {
+      "label": "boundary-values",
+      "ok": true
+    },
+    {
+      "label": "moderate-scale-many-labels",
+      "ok": true
+    },
+    {
+      "label": "labels-int32-dtype",
+      "ok": true
+    },
+    {
+      "label": "labels-int64-dtype",
+      "ok": true
+    },
+    {
+      "label": "single-bin",
+      "ok": true
+    },
+    {
+      "label": "2d-input",
+      "ok": true
+    },
+    {
+      "label": "integer-input-dtype",
+      "ok": true
+    },
+    {
+      "label": "invalid:index-without-labels",
+      "ok": true
+    },
+    {
+      "label": "invalid:labels-shape-mismatch",
+      "ok": true
+    },
+    {
+      "label": "invalid:non-monotonic-bins",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "few-labels",
+      "n_pixels": 4000000,
+      "n_labels": 60,
+      "bins": 32,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 2,
+      "t_original_ms_mean": 489.5214,
+      "t_original_ms_std": 3.9989,
+      "t_solution_ms_mean": 213.3133,
+      "t_solution_ms_std": 0.3393,
+      "speedup": 2.2948
+    },
+    {
+      "label": "hundreds-of-labels",
+      "n_pixels": 4000000,
+      "n_labels": 2000,
+      "bins": 32,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 580.8943,
+      "t_original_ms_std": 1.0511,
+      "t_solution_ms_mean": 219.6409,
+      "t_solution_ms_std": 0.1641,
+      "speedup": 2.6447
+    },
+    {
+      "label": "thousands-of-labels",
+      "n_pixels": 4000000,
+      "n_labels": 15000,
+      "bins": 32,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1154.9808,
+      "t_original_ms_std": 7.4844,
+      "t_solution_ms_mean": 224.0739,
+      "t_solution_ms_std": 0.5266,
+      "speedup": 5.1545
+    },
+    {
+      "label": "tens-of-thousands-of-labels",
+      "n_pixels": 4000000,
+      "n_labels": 60000,
+      "bins": 32,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3106.6614,
+      "t_original_ms_std": 3.6228,
+      "t_solution_ms_mean": 245.2772,
+      "t_solution_ms_std": 0.2437,
+      "speedup": 12.6659
+    },
+    {
+      "label": "no-labels-guard",
+      "n_pixels": 4000000,
+      "n_labels": 0,
+      "bins": 32,
+      "scored": false,
+      "reps": 3,
+      "reps_orig": 3,
+      "t_original_ms_mean": 218.2119,
+      "t_original_ms_std": 0.2171,
+      "t_solution_ms_mean": 218.3172,
+      "t_solution_ms_std": 0.1713,
+      "speedup": 0.9995
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167066",
+    "array_job_id": "2167017",
+    "array_task_id": "21",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 46,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

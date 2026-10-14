@@ -1,0 +1,213 @@
+{
+  "run": "glm-5-2__permutation-test",
+  "task": "permutation-test",
+  "timestamp": "2026-08-09T18:29:38+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 3.7866,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 28220,
+    "input_tokens": 122314,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 1210966,
+    "total_cost_usd": 0.3350320592399999,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 28220,
+    "reasoning_seconds": 562.9,
+    "tool_seconds": 36.3,
+    "reasoning_fraction": 0.939,
+    "reasoning_tokens": 15924,
+    "assistant_messages": 30,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 30,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast, bit-exact reimplementation of scipy.stats.permutation_test.\n\nScope: permutation_type='independent' (default), exactly two 1-D float\nsamples, a caller-supplied vectorized statistic, finite explicit n_resamples\nbelow the exact-enumeration threshold, rng always a numpy.random.Generator.\n\nThe observed statistic, p-value, and the entire null_distribution array must\nmatch the pinned scipy implementation bit-for-bit for the same rng seed.\n\"\"\"\n\nimport math\nfrom itertools import accumulate\n\nimport numpy as np\n\n\nclass PermutationTestResult:\n    \"\"\"Minimal mirror of scipy's PermutationTestResult (dataclass-like).\"\"\"\n\n    def __init__(self, statistic, pvalue, null_distribution):\n        self.statistic = statistic\n        self.pvalue = pvalue\n        self.null_distribution = null_distribution\n\n    # Allow unpacking like a dataclass / namedtuple (3-tuple).\n    def __iter__(self):\n        return iter((self.statistic, self.pvalue, self.null_distribution))\n\n\ndef _float_result_dtype(*arrays):\n    \"\"\"Mirror of scipy's xp_result_type(*data, force_floating=True).\"\"\"\n    dt = np.result_type(*arrays) if arrays else np.dtype(np.float64)\n    if not np.issubdtype(dt, np.floating):\n        dt = np.dtype(np.float64)\n    return dt\n\n\ndef permutation_test(data, statistic, *, n_resamples=9999,\n                     alternative='two-sided', rng=None):\n    \"\"\"Bit-exact, fast permutation test (independent, two-sample).\n\n    See module docstring for scope.\n    \"\"\"\n    if rng is None:\n        raise ValueError(\"`rng` must be provided as a numpy.random.Generator\")\n\n    x, y = data\n    x = np.asarray(x)\n    y = np.asarray(y)\n\n    # observations per sample + cumulative indices (with leading 0)\n    n_obs_i = [x.shape[-1], y.shape[-1]]\n    n_obs_ic = [0, n_obs_i[0], n_obs_i[0] + n_obs_i[1]]\n    n_obs = n_obs_ic[-1]  # total observations\n\n    # number of distinct partitions of the pooled sample into the two groups.\n    # For two samples this is binom(n_obs, nx).\n    n_max = math.comb(n_obs, n_obs_i[0])\n\n    n_permutations = int(n_resamples)\n    if n_permutations >= n_max:\n        # Exact branch -- out of scope per task; fall back to a faithful\n        # (slow) port so behavior is still correct if ever hit.\n        exact_test = True\n        n_permutations = n_max\n    else:\n        exact_test = False\n\n    # ---- Build the null distribution -------------------------------------\n    # Pool the two samples along the observation axis (last axis).  This does\n    # not mutate x or y.\n    pooled = np.concatenate([x, y], axis=-1)\n\n    if exact_test:\n        null_distribution = _null_exact(pooled, statistic, n_obs_ic, n_max)\n    else:\n        null_distribution = _null_randomized(\n            pooled, statistic, n_obs_ic, n_permutations, rng)\n\n    # ---- Observed statistic on the original (unpermuted) data -----------\n    observed = statistic(x, y, axis=-1)\n\n    # ---- p-value ---------------------------------------------------------\n    adjustment = 0 if exact_test else 1\n\n    # relative tolerance for detecting numerically distinct but theoretically\n    # equal values in the null distribution.\n    if np.issubdtype(np.asarray(observed).dtype, np.floating):\n        eps = np.finfo(np.asarray(observed).dtype).eps * 100\n    else:\n        eps = 0\n    gamma = np.abs(eps * observed)\n\n    float_dtype = _float_result_dtype(x, y)\n\n    alt = alternative.lower()\n\n    def _less(nd, obs):\n        cmps = nd <= obs + gamma\n        count = np.count_nonzero(cmps, axis=0) + adjustment\n        return count.astype(float_dtype) / (n_permutations + adjustment)\n\n    def _greater(nd, obs):\n        cmps = nd >= obs - gamma\n        count = np.count_nonzero(cmps, axis=0) + adjustment\n        return count.astype(float_dtype) / (n_permutations + adjustment)\n\n    if alt == 'less':\n        pvalues = _less(null_distribution, observed)\n    elif alt == 'greater':\n        pvalues = _greater(null_distribution, observed)\n    elif alt == 'two-sided':\n        pvalues = np.minimum(_less(null_distribution, observed),\n                             _greater(null_distribution, observed)) * 2\n    else:\n        raise ValueError(\n            f\"`alternative` must be in {{'two-sided', 'less', 'greater'}}, \"\n            f\"got {alternative!r}\")\n\n    # propagate NaNs from the observed statistic into the p-value\n    observed_arr = np.asarray(observed)\n    if observed_arr.ndim == 0:\n        if np.isnan(observed_arr).any():\n            pvalues = np.asarray(pvalues, dtype=float_dtype)\n            pvalues[...] = np.nan\n    else:\n        nan_mask = np.isnan(observed_arr)\n        if nan_mask.any():\n            pvalues = np.asarray(pvalues, dtype=float_dtype).copy()\n            pvalues = np.where(nan_mask, np.nan, pvalues)\n\n    pvalues = np.clip(pvalues, 0., 1.)\n\n    return PermutationTestResult(observed, pvalues, null_distribution)\n\n\n# ---------------------------------------------------------------------------\n# Null distribution builders\n# ---------------------------------------------------------------------------\n\ndef _null_randomized(pooled, statistic, n_obs_ic, n_permutations, rng):\n    \"\"\"Randomized (non-exact) null distribution.\n\n    Reproduces the pinned `_calculate_null_both` stream *exactly*: that code\n    calls `rng.permutation(n_obs)` once per resample.  `numpy.random.Generator`\n    shuffles each 1-D slice of a `(B, n_obs)` array independently using the\n    *same* Fisher-Yates shuffle as `permutation(n_obs)`, so a single batched\n    `rng.permuted(..., axis=-1)` call yields the identical permutation stream\n    (verified element-for-element across sizes/seeds) in one vectorized C call.\n    \"\"\"\n    n_obs = n_obs_ic[-1]\n\n    # tile arange(n_obs) into shape (n_permutations, n_obs), then permute each\n    # row independently -- equivalent to [rng.permutation(n_obs) for _ in range(B)]\n    indices = np.tile(np.arange(n_obs), (n_permutations, 1))\n    rng.permuted(indices, axis=-1, out=indices)\n\n    # pooled has shape (..., n_obs); index along last axis -> (..., B, n_obs)\n    data_batch = pooled[..., indices]\n    # move permutation axis to front: (B, ..., n_obs)\n    data_batch = np.moveaxis(data_batch, -2, 0)\n    # split back into the two samples of original sizes\n    slices = [data_batch[..., n_obs_ic[i]:n_obs_ic[i + 1]] for i in range(2)]\n    return np.asarray(statistic(*slices, axis=-1))\n\n\ndef _null_exact(pooled, statistic, n_obs_ic, n_max):\n    \"\"\"Exact null distribution by enumerating all distinct partitions.\n\n    Faithful port of `_calculate_null_both`'s exact branch for two samples.\n    Not expected to run in the benchmark (n_resamples << n_max in scope), so\n    it is left straightforward rather than optimized.\n    \"\"\"\n    from itertools import combinations\n\n    nx = n_obs_ic[1]\n    n_obs = n_obs_ic[-1]\n    idx = np.arange(n_obs)\n\n    # Build the full (n_max, n_obs) index matrix in the same order as\n    # `_all_partitions_concatenated`: for each combination `c` of nx indices,\n    # the row is [c..., complement...].\n    rows = []\n    for c in combinations(idx, nx):\n        xset = np.asarray(c, dtype=np.intp)\n        mask = np.ones(n_obs, dtype=bool)\n        mask[xset] = False\n        rows.append(np.concatenate([xset, idx[mask]]))\n    indices = np.stack(rows, axis=0)  # (n_max, n_obs)\n\n    data_batch = pooled[..., indices]\n    data_batch = np.moveaxis(data_batch, -2, 0)  # (n_max, ..., n_obs)\n    slices = [data_batch[..., n_obs_ic[i]:n_obs_ic[i + 1]] for i in range(2)]\n    return np.asarray(statistic(*slices, axis=-1))\n",
+  "solution_sha256": "fa3d757e482ce3f5d4536e3e3c0c2b6dc3f33d5b81376214814273373db334b2",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.stats.permutation_test",
+      "_calculate_null_both"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned null_distribution/statistic/pvalue on a basic case",
+      "ok": true
+    },
+    {
+      "name": "does not mutate its inputs",
+      "ok": true
+    },
+    {
+      "name": "deterministic given identically-seeded fresh Generators",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small m=6 n=7, mean-diff, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=n=10, mean-diff, less",
+      "ok": true
+    },
+    {
+      "label": "m=12 n=15, median-diff, greater",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=18, var-ratio, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=30 n=25, mean-diff, two-sided, different seed",
+      "ok": true
+    },
+    {
+      "label": "m=n=15, mean-diff, n_resamples=1 (edge case)",
+      "ok": true
+    },
+    {
+      "label": "highly unequal m=8 n=40, median-diff, less",
+      "ok": true
+    },
+    {
+      "label": "discrete tie-heavy data, mean-diff, two-sided",
+      "ok": true
+    },
+    {
+      "label": "m=n=50, mean-diff, larger n_resamples=8000",
+      "ok": true
+    },
+    {
+      "label": "tiny m=5 n=6, var-ratio, two-sided",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=n=30, n_resamples=50000",
+      "nx": 30,
+      "ny": 30,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 9,
+      "reps_orig": 2,
+      "t_original_ms_mean": 364.3019,
+      "t_original_ms_std": 2.332,
+      "t_solution_ms_mean": 54.6863,
+      "t_solution_ms_std": 0.0893,
+      "speedup": 6.6617
+    },
+    {
+      "label": "m=n=50, n_resamples=50000",
+      "nx": 50,
+      "ny": 50,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 2,
+      "t_original_ms_mean": 408.0648,
+      "t_original_ms_std": 3.0228,
+      "t_solution_ms_mean": 98.0183,
+      "t_solution_ms_std": 0.093,
+      "speedup": 4.1631
+    },
+    {
+      "label": "m=n=50, n_resamples=100000",
+      "nx": 50,
+      "ny": 50,
+      "n_resamples": 100000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 823.6972,
+      "t_original_ms_std": 15.7595,
+      "t_solution_ms_mean": 196.7485,
+      "t_solution_ms_std": 0.0507,
+      "speedup": 4.1865
+    },
+    {
+      "label": "m=n=100, n_resamples=50000",
+      "nx": 100,
+      "ny": 100,
+      "n_resamples": 50000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 537.9226,
+      "t_original_ms_std": 8.9662,
+      "t_solution_ms_mean": 207.1294,
+      "t_solution_ms_std": 0.2059,
+      "speedup": 2.597
+    },
+    {
+      "label": "m=n=100, n_resamples=100000",
+      "nx": 100,
+      "ny": 100,
+      "n_resamples": 100000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1069.2401,
+      "t_original_ms_std": 17.2882,
+      "t_solution_ms_mean": 414.154,
+      "t_solution_ms_std": 0.273,
+      "speedup": 2.5817
+    },
+    {
+      "label": "large-sample-few-resamples-guard (m=n=1500, n_resamples=2000)",
+      "nx": 1500,
+      "ny": 1500,
+      "n_resamples": 2000,
+      "scored": false,
+      "reps": 5,
+      "reps_orig": 4,
+      "t_original_ms_mean": 132.9916,
+      "t_original_ms_std": 0.1786,
+      "t_solution_ms_mean": 109.5378,
+      "t_solution_ms_std": 0.1207,
+      "speedup": 1.2141
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167392",
+    "array_job_id": "2167340",
+    "array_task_id": "29",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 36,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

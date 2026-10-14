@@ -78,10 +78,10 @@ A verifier (a separate program you cannot see or modify) will:
 
 ## Constraints
 
-- Budget: 1,000,000 output tokens and 1800 seconds of wall-clock time. When
-  either runs out you are stopped, and whatever `/workspace/solution.py`
-  contains at that moment is what gets verified — write a working baseline
-  early and improve it incrementally.
+- There is no time or token budget. Work until you are satisfied that
+  the implementation is correct and as fast as you can make it, then
+  stop. Whatever valid `/workspace/solution.py` exists at that point is
+  the submission.
 - The container has 8 GB of memory. The environment has python 3.12 with
   `numpy`, `scipy`, and `torch` (CPU) installed.
 - Write your own correctness tests using the reference implementation in

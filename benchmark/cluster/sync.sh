@@ -15,10 +15,11 @@ source "$HERE/config.sh"
 
 runs=()
 if [[ "${1:-}" == "--all" ]]; then
+    # Keyed on run_meta.json so unsolved runs are synced too (see submit.sh).
     while IFS= read -r path; do
-        runs+=("$(basename "$(dirname "$(dirname "$path")")")")
-    done < <(find "$REPO/benchmark/runs" -mindepth 3 -maxdepth 3 \
-        -path '*/workspace/solution.py' -type f | sort)
+        runs+=("$(basename "$(dirname "$path")")")
+    done < <(find "$REPO/benchmark/runs" -mindepth 2 -maxdepth 2 \
+        -name run_meta.json -type f | sort)
     shift
 else
     runs=("$@")
@@ -54,13 +55,17 @@ if [[ ${#runs[@]} -gt 0 ]]; then
             [[ -f "$example" ]] || { echo "error: no baseline at $example" >&2; exit 1; }
             rsync -az "$example" "$CLUSTER_SSH:$REMOTE_RUNS/$run/workspace/solution.py"
         else
-            [[ -f "$src/workspace/solution.py" ]] || {
-                echo "error: no solution at $src/workspace/solution.py" >&2
-                exit 1
-            }
-            files=(workspace/solution.py)
+            # No solution.py is not an error here: submit.sh records that run
+            # as an explicit unsolved FAIL rather than dropping it. Still ship
+            # its stats and metadata, which are what explain the failure.
+            files=()
+            [[ -f "$src/workspace/solution.py" ]] && files+=(workspace/solution.py)
             [[ -f "$src/workspace/agent_stats.json" ]] && files+=(workspace/agent_stats.json)
             [[ -f "$src/run_meta.json" ]] && files+=(run_meta.json)
+            [[ ${#files[@]} -gt 0 ]] || {
+                echo "error: $src has no solution.py, agent_stats.json or run_meta.json" >&2
+                exit 1
+            }
             (cd "$src" && rsync -azR "${files[@]}" "$CLUSTER_SSH:$REMOTE_RUNS/$run/")
         fi
     done

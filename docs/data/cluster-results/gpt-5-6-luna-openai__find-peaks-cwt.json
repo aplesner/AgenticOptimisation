@@ -1,0 +1,228 @@
+{
+  "run": "gpt-5-6-luna-openai__find-peaks-cwt",
+  "task": "find-peaks-cwt",
+  "timestamp": "2026-08-09T10:45:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 3.6926,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 17477,
+    "input_tokens": 117,
+    "cache_creation_input_tokens": 54218,
+    "cache_read_input_tokens": 1411328,
+    "total_cost_usd": 0.3138843,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 17477,
+    "reasoning_seconds": 284.0,
+    "tool_seconds": 58.1,
+    "reasoning_fraction": 0.83,
+    "reasoning_tokens": 9490,
+    "assistant_messages": 39,
+    "stop_reason": "completed",
+    "tool_calls": 41,
+    "wall_seconds": 343.6,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\n\nfrom scipy.signal._wavelets import _cwt, _ricker\nfrom scipy.stats import scoreatpercentile\nfrom scipy.ndimage import rank_filter\n\n\ndef find_peaks_cwt(vector, widths, wavelet=None, max_distances=None,\n                   gap_thresh=None, min_length=None, min_snr=1,\n                   noise_perc=10, window_size=None):\n    widths = np.atleast_1d(np.asarray(widths))\n\n    if gap_thresh is None:\n        gap_thresh = np.ceil(widths[0])\n    if max_distances is None:\n        max_distances = widths / 4.0\n    if wavelet is None:\n        wavelet = _ricker\n\n    cwt_dat = _cwt(vector, wavelet, widths)\n\n    if len(max_distances) < cwt_dat.shape[0]:\n        raise ValueError('Max_distances must have at least as many rows '\n                         'as matr')\n\n    # Compute row-wise relative maxima in NumPy, avoiding a Python loop over\n    # columns.  Edge values are clipped just as in the reference comparison.\n    _, ncols = cwt_dat.shape\n    cols = np.arange(ncols)\n    main = cwt_dat.take(cols, axis=1, mode='clip')\n    plus = cwt_dat.take(cols + 1, axis=1, mode='clip')\n    minus = cwt_dat.take(cols - 1, axis=1, mode='clip')\n    all_max_cols = np.greater(main, plus)\n    all_max_cols &= np.greater(main, minus)\n\n    has_relmax = np.nonzero(all_max_cols.any(axis=1))[0]\n    if len(has_relmax) == 0:\n        ridge_lines = []\n    else:\n        start_row = has_relmax[-1]\n        ridge_lines = [[[start_row], [col], 0]\n                       for col in np.nonzero(all_max_cols[start_row])[0]]\n        final_lines = []\n        for row in range(start_row - 1, -1, -1):\n            this_max_cols = cols[all_max_cols[row]]\n\n            for line in ridge_lines:\n                line[2] += 1\n\n            prev_ridge_cols = np.array([line[1][-1] for line in ridge_lines])\n            for col in this_max_cols:\n                line = None\n                if len(prev_ridge_cols) > 0:\n                    diffs = np.abs(col - prev_ridge_cols)\n                    closest = np.argmin(diffs)\n                    if diffs[closest] <= max_distances[row]:\n                        line = ridge_lines[closest]\n                if line is not None:\n                    line[1].append(col)\n                    line[0].append(row)\n                    line[2] = 0\n                else:\n                    ridge_lines.append([[row], [col], 0])\n\n            for ind in range(len(ridge_lines) - 1, -1, -1):\n                line = ridge_lines[ind]\n                if line[2] > gap_thresh:\n                    final_lines.append(line)\n                    del ridge_lines[ind]\n\n        out_lines = []\n        for line in final_lines + ridge_lines:\n            sortargs = np.argsort(line[0])\n            rows = np.array(line[0])[sortargs]\n            line_cols = np.array(line[1])[sortargs]\n            out_lines.append([rows, line_cols])\n        ridge_lines = out_lines\n\n    num_points = cwt_dat.shape[1]\n    if min_length is None:\n        min_length = np.ceil(cwt_dat.shape[0] / 4)\n    if window_size is None:\n        window_size = np.ceil(num_points / 20)\n\n    window_size = int(window_size)\n    hf_window, odd = divmod(window_size, 2)\n    row_one = cwt_dat[0, :]\n    noises = np.empty_like(row_one)\n\n    # scoreatpercentile sorts every window in the reference implementation.\n    # For the normal (real, finite) case, rank_filter obtains the two order\n    # statistics needed for the same fractional percentile in compiled code.\n    # Only the clipped boundary windows remain as scalar calls.\n    optimized = (window_size > 0 and window_size <= num_points\n                 and not np.iscomplexobj(row_one)\n                 and np.isscalar(noise_perc))\n    if optimized:\n        try:\n            optimized = bool(0 <= noise_perc <= 100)\n            optimized = optimized and bool(np.all(np.isfinite(row_one)))\n        except (TypeError, ValueError):\n            optimized = False\n\n    if optimized:\n        idx = noise_perc / 100. * (window_size - 1)\n        if int(idx) == idx:\n            lower_rank = upper_rank = int(idx)\n        else:\n            lower_rank = int(idx)\n            upper_rank = int(np.ceil(idx))\n        lower = rank_filter(row_one, lower_rank, size=window_size,\n                            mode='nearest')\n        if lower_rank == upper_rank:\n            percentile_values = lower\n        else:\n            upper = rank_filter(row_one, upper_rank, size=window_size,\n                                mode='nearest')\n            weights = np.array([upper_rank - idx, idx - lower_rank], float)\n            percentile_values = np.add.reduce(\n                np.stack((lower, upper), axis=1) * weights, axis=1\n            ) / weights.sum()\n\n        interior_start = hf_window\n        interior_stop = num_points - hf_window - odd + 1\n        noises[interior_start:interior_stop] = \\\n            percentile_values[interior_start:interior_stop]\n        edge_indices = list(range(interior_start))\n        edge_indices.extend(range(interior_stop, num_points))\n        for ind in edge_indices:\n            window_start = max(ind - hf_window, 0)\n            window_end = min(ind + hf_window + odd, num_points)\n            noises[ind] = scoreatpercentile(row_one[window_start:window_end],\n                                            per=noise_perc)\n    else:\n        for ind, val in enumerate(row_one):\n            window_start = max(ind - hf_window, 0)\n            window_end = min(ind + hf_window + odd, num_points)\n            noises[ind] = scoreatpercentile(row_one[window_start:window_end],\n                                            per=noise_perc)\n\n    filtered = []\n    for line in ridge_lines:\n        if len(line[0]) < min_length:\n            continue\n        snr = abs(cwt_dat[line[0][0], line[1][0]] / noises[line[1][0]])\n        if snr < min_snr:\n            continue\n        filtered.append(line)\n\n    max_locs = np.asarray([line[1][0] for line in filtered])\n    max_locs.sort()\n    return max_locs\n",
+  "solution_sha256": "78c3d5904cdb34c98f161194b5a85be64004e1f341f06672fd871fcc42b69c6f",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: sin(x) over [0,pi), widths=1..9",
+      "ok": true
+    },
+    {
+      "name": "empty-result dtype/shape matches on a flat (no-peak) signal",
+      "ok": true
+    },
+    {
+      "name": "empty input vector raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "accepts a scalar (non-array) `widths` argument",
+      "ok": true
+    },
+    {
+      "name": "respects a caller-supplied `wavelet` callable",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring example: sin(x), widths=1..9",
+      "ok": true
+    },
+    {
+      "label": "flat signal -> empty float64 result",
+      "ok": true
+    },
+    {
+      "label": "n=1 vector -> empty result",
+      "ok": true
+    },
+    {
+      "label": "empty vector raises",
+      "ok": true
+    },
+    {
+      "label": "scalar (non-array) widths",
+      "ok": true
+    },
+    {
+      "label": "custom (non-Ricker) wavelet callable",
+      "ok": true
+    },
+    {
+      "label": "small synthetic signal, n=300",
+      "ok": true
+    },
+    {
+      "label": "mid synthetic signal, n=2000, default kwargs",
+      "ok": true
+    },
+    {
+      "label": "explicit min_snr/noise_perc/window_size/min_length/gap_thresh",
+      "ok": true
+    },
+    {
+      "label": "window_size larger than the whole signal",
+      "ok": true
+    },
+    {
+      "label": "widths not starting at 1 (default gap_thresh)",
+      "ok": true
+    },
+    {
+      "label": "non-integer (float) widths",
+      "ok": true
+    },
+    {
+      "label": "explicit max_distances array",
+      "ok": true
+    },
+    {
+      "label": "larger synthetic safety net, n=6000, default kwargs",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=14000",
+      "n": 14000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 919.0515,
+      "t_original_ms_std": 1.2802,
+      "t_solution_ms_mean": 288.2661,
+      "t_solution_ms_std": 3.3384,
+      "speedup": 3.1882
+    },
+    {
+      "label": "n=18000",
+      "n": 18000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1329.0097,
+      "t_original_ms_std": 3.7599,
+      "t_solution_ms_mean": 384.4505,
+      "t_solution_ms_std": 0.2493,
+      "speedup": 3.4569
+    },
+    {
+      "label": "n=23000",
+      "n": 23000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1948.1224,
+      "t_original_ms_std": 0.4447,
+      "t_solution_ms_mean": 525.5516,
+      "t_solution_ms_std": 0.9767,
+      "speedup": 3.7068
+    },
+    {
+      "label": "n=28000",
+      "n": 28000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2683.2444,
+      "t_original_ms_std": 2.8316,
+      "t_solution_ms_mean": 674.6408,
+      "t_solution_ms_std": 0.2852,
+      "speedup": 3.9773
+    },
+    {
+      "label": "n=34000",
+      "n": 34000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3730.7771,
+      "t_original_ms_std": 3.0184,
+      "t_solution_ms_mean": 883.0205,
+      "t_solution_ms_std": 1.5509,
+      "speedup": 4.225
+    },
+    {
+      "label": "wide-widths-guard (n=4000, widths=1..999)",
+      "n": 4000,
+      "widths_max": 1000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1176.1463,
+      "t_original_ms_std": 0.5739,
+      "t_solution_ms_mean": 1049.3792,
+      "t_solution_ms_std": 0.7995,
+      "speedup": 1.1208
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167029",
+    "array_job_id": "2167017",
+    "array_task_id": "8",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 85,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

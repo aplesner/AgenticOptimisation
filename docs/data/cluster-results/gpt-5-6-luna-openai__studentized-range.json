@@ -1,0 +1,288 @@
+{
+  "run": "gpt-5-6-luna-openai__studentized-range",
+  "task": "studentized-range",
+  "timestamp": "2026-08-09T11:28:30+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.6527,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 14180,
+    "input_tokens": 117,
+    "cache_creation_input_tokens": 62578,
+    "cache_read_input_tokens": 1572524,
+    "total_cost_usd": 0.32067189999999995,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 14180,
+    "reasoning_seconds": 206.7,
+    "tool_seconds": 390.3,
+    "reasoning_fraction": 0.346,
+    "reasoning_tokens": 6924,
+    "assistant_messages": 39,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 41,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast numerical implementation of the studentized-range CDF and PPF.\"\"\"\n\nimport numpy as np\nfrom scipy.special import ndtr, roots_hermitenorm, roots_legendre, gammaincinv\n\n\n# Fixed quadrature for the standard normal expectation.  The integral in the\n# source distribution is smooth in z; using Hermite rather than an adaptive\n# integral is particularly helpful when many parameter combinations are\n# evaluated together.\n_ZN, _ZW = roots_hermitenorm(160)\n_ZW = _ZW / np.sqrt(2.0 * np.pi)\n\n# Composite probability-space quadrature resolves the heavy upper tail of\n# the chi scale, which is important for upper quantiles of the range.\n_SCALE_ORDER = 48\n_GLX, _GLW = roots_legendre(_SCALE_ORDER)\n_SCALE_BREAKS = np.array([0.0, 1e-8, 1e-6, 1e-4, 1e-3, 1e-2, 0.1,\n                          0.5, 0.9, 0.99, 0.999, 0.9999, 0.99999, 1.0])\n_SCALE_U = np.concatenate([a + (b - a) * 0.5 * (_GLX + 1.0)\n                           for a, b in zip(_SCALE_BREAKS[:-1], _SCALE_BREAKS[1:])])\n_SCALE_W = np.concatenate([(b - a) * 0.5 * _GLW\n                           for a, b in zip(_SCALE_BREAKS[:-1], _SCALE_BREAKS[1:])])\n_SCALE_CACHE = {}\n\n\ndef _scale_quadrature(df):\n    \"\"\"Return nodes and weights for S=sqrt(V/df), V~chi2(df).\n\n    Integrating after the probability-integral transform avoids the severe\n    overflow/underflow in generalized Laguerre recurrences for large df.\n    \"\"\"\n    key = float(df)\n    got = _SCALE_CACHE.get(key)\n    if got is not None:\n        return got\n    t = gammaincinv(0.5 * key, _SCALE_U)\n    s = np.sqrt(2.0 * t / key)\n    got = (s, _SCALE_W)\n    _SCALE_CACHE[key] = got\n    return got\n\n\ndef _cdf_flat(x, k, df):\n    \"\"\"CDF for already broadcast, flattened arrays.\"\"\"\n    out = np.full(x.shape, np.nan, dtype=np.float64)\n    valid = (k > 1.0) & (df > 0.0) & ~np.isnan(x) & ~np.isnan(k) & ~np.isnan(df)\n    if not np.any(valid):\n        return out\n\n    # The support is [0, infinity).  Handle these separately both for exact\n    # endpoint behavior and to avoid needless quadrature.\n    neg = valid & (x <= 0.0)\n    out[neg] = 0.0\n    work = valid & (x > 0.0) & np.isfinite(x)\n    posinf = valid & np.isposinf(x)\n    out[posinf] = 1.0\n    if not np.any(work):\n        return out\n\n    # Grouping by df lets one quadrature rule serve a whole batch of k values.\n    # (Shape parameters are ordinary numeric values, so this is also useful\n    # when a table contains repeated error degrees of freedom.)\n    for d in np.unique(df[work]):\n        rows = work & (df == d)\n        xr = x[rows][:, None, None]\n        kr = k[rows][:, None, None]\n        if d >= 100000.0:\n            s = np.array([1.0])\n            sw = np.array([1.0])\n        else:\n            s, sw = _scale_quadrature(d)\n        zz = _ZN[None, None, :]\n        ss = s[None, :, None]\n        # Difference of CDFs is nonnegative mathematically; clipping also\n        # prevents a tiny roundoff excursion from becoming a bad power.\n        delta = ndtr(ss * xr + zz) - ndtr(zz)\n        delta = np.clip(delta, 0.0, 1.0)\n        val = np.sum(np.power(delta, kr - 1.0) * sw[None, :, None] * _ZW[None, None, :], axis=(1, 2))\n        val *= kr[:, 0, 0] if kr.ndim == 3 else k[rows]\n        out[rows] = np.clip(val, 0.0, 1.0)\n    return out\n\n\ndef cdf(x, k, df):\n    \"\"\"CDF of the studentized range, with NumPy broadcasting.\"\"\"\n    x, k, df = np.broadcast_arrays(np.asarray(x, dtype=np.float64),\n                                   np.asarray(k, dtype=np.float64),\n                                   np.asarray(df, dtype=np.float64))\n    return _cdf_flat(x.ravel(), k.ravel(), df.ravel()).reshape(x.shape)[()]\n\n\ndef ppf(q, k, df):\n    \"\"\"Inverse CDF of the studentized range, with NumPy broadcasting.\"\"\"\n    q, k, df = np.broadcast_arrays(np.asarray(q, dtype=np.float64),\n                                   np.asarray(k, dtype=np.float64),\n                                   np.asarray(df, dtype=np.float64))\n    shape = q.shape\n    q = q.ravel()\n    k = k.ravel()\n    df = df.ravel()\n    out = np.full(q.shape, np.nan, dtype=np.float64)\n    valid = (k > 1.0) & (df > 0.0) & ~np.isnan(q) & ~np.isnan(k) & ~np.isnan(df)\n    interior = valid & (q > 0.0) & (q < 1.0)\n    out[valid & (q == 0.0)] = 0.0\n    out[valid & (q == 1.0)] = np.inf\n    if np.any(interior):\n        qi, ki, dfi = q[interior], k[interior], df[interior]\n        n = qi.size\n        lo = np.zeros(n, dtype=np.float64)\n        # This is a deliberately generous universal upper bracket.  It is\n        # expanded geometrically for unusually small df or very high quantiles.\n        hi = np.full(n, 8.0, dtype=np.float64)\n        fhi = _cdf_flat(hi, ki, dfi)\n        for _ in range(40):\n            need = fhi < qi\n            if not np.any(need):\n                break\n            hi[need] *= 2.0\n            fhi[need] = _cdf_flat(hi[need], ki[need], dfi[need])\n        # Bisection is robust for the very thin right tail and needs no public\n        # scipy.stats dispatch.  45 iterations are well beyond float accuracy\n        # relative to the requested numerical tolerance.\n        for _ in range(45):\n            mid = 0.5 * (lo + hi)\n            fm = _cdf_flat(mid, ki, dfi)\n            take = fm < qi\n            lo[take] = mid[take]\n            hi[~take] = mid[~take]\n        out[interior] = 0.5 * (lo + hi)\n    return out.reshape(shape)[()]\n",
+  "solution_sha256": "76925c5442c3307ff770ed1f21f28ca24174faf9331f9b32e792b3a637d5c296",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "cdf/ppf broadcast like scipy",
+      "ok": true
+    },
+    {
+      "name": "float64 dtype",
+      "ok": true
+    },
+    {
+      "name": "ppf/cdf are mutually consistent (docstring round trip)",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "cdf: small k, small df, left tail",
+      "ok": true
+    },
+    {
+      "label": "cdf: docstring-ish: k=3, df=10",
+      "ok": true
+    },
+    {
+      "label": "cdf: k=2 (minimum valid k)",
+      "ok": true
+    },
+    {
+      "label": "cdf: moderate k/df",
+      "ok": true
+    },
+    {
+      "label": "cdf: larger k",
+      "ok": true
+    },
+    {
+      "label": "cdf: large k, large df",
+      "ok": true
+    },
+    {
+      "label": "cdf: small df=2 boundary-ish",
+      "ok": true
+    },
+    {
+      "label": "cdf: right tail",
+      "ok": true
+    },
+    {
+      "label": "cdf: deep left tail",
+      "ok": true
+    },
+    {
+      "label": "cdf: asymptotic branch: k=3",
+      "ok": true
+    },
+    {
+      "label": "cdf: asymptotic branch: larger k, larger df",
+      "ok": true
+    },
+    {
+      "label": "ppf: docstring-ish: k=3, df=10, alpha=0.05",
+      "ok": true
+    },
+    {
+      "label": "ppf: median, k=2",
+      "ok": true
+    },
+    {
+      "label": "ppf: alpha=0.01",
+      "ok": true
+    },
+    {
+      "label": "ppf: alpha=0.10, larger k",
+      "ok": true
+    },
+    {
+      "label": "ppf: large k/df",
+      "ok": true
+    },
+    {
+      "label": "ppf: small q",
+      "ok": true
+    },
+    {
+      "label": "ppf: asymptotic branch",
+      "ok": true
+    },
+    {
+      "label": "cdf edge: k<=1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "cdf edge: df<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "cdf edge: x<0 -> 0.0",
+      "ok": true
+    },
+    {
+      "label": "cdf edge: x=0 -> 0.0",
+      "ok": true
+    },
+    {
+      "label": "cdf edge: x huge -> 1.0",
+      "ok": true
+    },
+    {
+      "label": "ppf edge: q=0 -> 0.0 (support lower bound)",
+      "ok": true
+    },
+    {
+      "label": "ppf edge: q=1 -> +inf",
+      "ok": true
+    },
+    {
+      "label": "ppf edge: q<0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "ppf edge: q>1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "ppf edge: k<=1 -> nan",
+      "ok": true
+    },
+    {
+      "label": "ppf edge: df<=0 -> nan",
+      "ok": true
+    },
+    {
+      "label": "cdf broadcast batch",
+      "ok": true
+    },
+    {
+      "label": "ppf broadcast batch",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "func": "ppf",
+      "m": 8,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1617.6461,
+      "t_original_ms_std": 1.0283,
+      "t_solution_ms_mean": 1733.489,
+      "t_solution_ms_std": 1.1884,
+      "speedup": 0.9332
+    },
+    {
+      "func": "ppf",
+      "m": 16,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 3376.6277,
+      "t_original_ms_std": 3.8554,
+      "t_solution_ms_mean": 3553.4388,
+      "t_solution_ms_std": 1.3738,
+      "speedup": 0.9502
+    },
+    {
+      "func": "ppf",
+      "m": 24,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 4900.8187,
+      "t_original_ms_std": 1.8048,
+      "t_solution_ms_mean": 5468.4629,
+      "t_solution_ms_std": 1.4574,
+      "speedup": 0.8962
+    },
+    {
+      "func": "ppf",
+      "m": 8,
+      "scored": false,
+      "reps": 3,
+      "t_original_ms_mean": 25.3754,
+      "t_original_ms_std": 0.0446,
+      "t_solution_ms_mean": 11.0906,
+      "t_solution_ms_std": 0.0796,
+      "speedup": 2.288,
+      "note": "asymptotic branch (df=300000); unscored regression guard"
+    },
+    {
+      "func": "cdf",
+      "m": 64,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 936.7272,
+      "t_original_ms_std": 4.3871,
+      "t_solution_ms_mean": 321.3016,
+      "t_solution_ms_std": 0.3934,
+      "speedup": 2.9154
+    },
+    {
+      "func": "cdf",
+      "m": 128,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 1927.9412,
+      "t_original_ms_std": 3.6108,
+      "t_solution_ms_mean": 629.7921,
+      "t_solution_ms_std": 1.2023,
+      "speedup": 3.0612
+    },
+    {
+      "func": "cdf",
+      "m": 256,
+      "scored": true,
+      "reps": 3,
+      "t_original_ms_mean": 3748.7957,
+      "t_original_ms_std": 3.1,
+      "t_solution_ms_mean": 1304.6432,
+      "t_solution_ms_std": 1.2974,
+      "speedup": 2.8734
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167076",
+    "array_job_id": "2167017",
+    "array_task_id": "31",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 127,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

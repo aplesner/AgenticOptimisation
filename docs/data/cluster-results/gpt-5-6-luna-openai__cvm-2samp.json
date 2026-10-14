@@ -1,0 +1,249 @@
+{
+  "run": "gpt-5-6-luna-openai__cvm-2samp",
+  "task": "cvm-2samp",
+  "timestamp": "2026-08-09T10:37:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 141.8672,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 19695,
+    "input_tokens": 114,
+    "cache_creation_input_tokens": 38507,
+    "cache_read_input_tokens": 889200,
+    "total_cost_usd": 0.25533775000000003,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 19695,
+    "reasoning_seconds": 406.1,
+    "tool_seconds": 170.3,
+    "reasoning_fraction": 0.705,
+    "reasoning_tokens": 8608,
+    "assistant_messages": 38,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 38,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import math\nfrom collections import namedtuple\n\nimport numpy as np\nfrom scipy.stats import rankdata\n\n\nCramerVonMisesResult = namedtuple(\"CramerVonMisesResult\", (\"statistic\", \"pvalue\"))\n\n\ndef _merge_sorted_shifted(tmp, g, res, dtype):\n    \"\"\"Merge two frequency tables, sorting their already-sorted union once.\"\"\"\n    la, lb = tmp.shape[1], g.shape[1]\n    if la == 0:\n        out = g.copy()\n        out[0] += np.asarray(res, dtype=dtype)\n        return out\n    if lb == 0:\n        out = tmp.copy()\n        out[0] += np.asarray(res, dtype=dtype)\n        return out\n\n    values = np.concatenate((tmp[0], g[0]))\n    frequencies = np.concatenate((tmp[1], g[1]))\n    order = np.argsort(values, kind='mergesort')\n    values = values[order]\n    frequencies = frequencies[order]\n    starts = np.r_[True, values[1:] != values[:-1]]\n    first = np.flatnonzero(starts)\n    out = np.empty((2, first.size), dtype=dtype)\n    out[0] = values[first]\n    out[1] = np.add.reduceat(frequencies, first)\n    out[0] += np.asarray(res, dtype=dtype)\n    return out\n\n\n_EXACT_DISTRIBUTIONS = {}\n\n\ndef _exact_distribution(m, n):\n    \"\"\"Return the final (U-like value, frequency) table for these sizes.\"\"\"\n    # The null distribution is invariant under swapping the two samples.\n    key = (m, n) if m <= n else (n, m)\n    cached = _EXACT_DISTRIBUTIONS.get(key)\n    if cached is not None:\n        return cached\n\n    lcm = np.lcm(m, n)\n    a = lcm // m\n    b = lcm // n\n    zeta_bound = lcm ** 2 * (m + n)\n    combinations = math.comb(m + n, m)\n    dtype = np.min_scalar_type(max(zeta_bound, combinations))\n\n    gs = ([np.array([[0], [1]], dtype=dtype)]\n          + [np.empty((2, 0), dtype=dtype) for _ in range(m)])\n    for u0 in range(n + 1):\n        next_gs = []\n        tmp = np.empty((2, 0), dtype=dtype)\n        for v, g in enumerate(gs):\n            tmp = _merge_sorted_shifted(tmp, g, (a * v - b * u0) ** 2,\n                                         dtype)\n            next_gs.append(tmp)\n        gs = next_gs\n    result = (gs[m][0], gs[m][1], combinations)\n    _EXACT_DISTRIBUTIONS[key] = result\n    return result\n\n\ndef _pval_exact_linear(s, m, n):\n    m, n = int(m), int(n)\n    lcm = np.lcm(m, n)\n    mn = m * n\n    zeta = (lcm ** 2 * (m + n)\n            * (6 * s - mn * (4 * mn - 1)) // (6 * mn ** 2))\n    value, freq, combinations = _exact_distribution(m, n)\n    return np.float64(np.sum(freq[value >= zeta]) / combinations)\n\n\ndef cramervonmises_2samp(x, y, method='auto'):\n    if method not in ('auto', 'exact'):\n        raise ValueError(\"method must be either auto, exact or asymptotic.\")\n    x = np.asarray(x)\n    y = np.asarray(y)\n    m = x.shape[-1]\n    n = y.shape[-1]\n    if m <= 1 or n <= 1:\n        return CramerVonMisesResult(float('nan'), float('nan'))\n\n    xa = np.sort(x)\n    ya = np.sort(y)\n    z = np.concatenate([xa, ya])\n    r = rankdata(z, method='average')\n    # Array-API promotion used by the pinned implementation is weak for\n    # Python scalars: floating inputs retain their common floating dtype,\n    # while all-integer inputs are promoted to the default float.\n    promoted = np.result_type(x, y)\n    dtype = promoted if np.issubdtype(promoted, np.floating) else np.dtype(np.float64)\n    rx = r[:m]\n    ry = r[m:]\n    u = (m * np.sum((rx - np.arange(1, m + 1, dtype=dtype)) ** 2)\n         + n * np.sum((ry - np.arange(1, n + 1, dtype=dtype)) ** 2))\n    k = m * n\n    N = m + n\n    t = u / (k * N) - (4 * k - 1) / (6 * N)\n    p = _pval_exact_linear(np.asarray(u), m, n)\n    p = np.asarray(p, dtype=dtype)[()]\n    return CramerVonMisesResult(t, p)\n",
+  "solution_sha256": "4ff851ac9617432b8917529f50944c726e5f2fedbda7b4eb2c0c7f3c96944955",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned result on a basic m=8 n=8 case",
+      "ok": true
+    },
+    {
+      "name": "method='auto' matches method='exact' at the in-scope boundary (m=n=20)",
+      "ok": true
+    },
+    {
+      "name": "invalid `method` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "too-small sample returns NaN/NaN rather than raising",
+      "ok": true
+    },
+    {
+      "name": "does not mutate its inputs",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "m=2 n=2 minimal, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "len(x)=1 -> NaN/NaN (too small)",
+      "ok": true
+    },
+    {
+      "label": "len(y)=0 -> NaN/NaN (empty)",
+      "ok": true
+    },
+    {
+      "label": "len(x)=0 and len(y)=0 -> NaN/NaN",
+      "ok": true
+    },
+    {
+      "label": "m=10 n=10 continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=10 n=10 tie-heavy (4 levels), auto",
+      "ok": true
+    },
+    {
+      "label": "m=15 n=12 tie-heavy (4 levels), exact",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=20 boundary, auto",
+      "ok": true
+    },
+    {
+      "label": "m=20 n=20 boundary, exact (must match auto)",
+      "ok": true
+    },
+    {
+      "label": "m=3 n=18 unequal, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=19 n=20 near-coprime, continuous, exact",
+      "ok": true
+    },
+    {
+      "label": "all-identical values (fully tied), auto",
+      "ok": true
+    },
+    {
+      "label": "m=9 n=14 heavy ties (3 levels), auto",
+      "ok": true
+    },
+    {
+      "label": "m=3 (outlier) n=20, continuous, auto",
+      "ok": true
+    },
+    {
+      "label": "m=16 n=16 rounded (incidental ties), exact",
+      "ok": true
+    },
+    {
+      "label": "m=14 n=20 continuous, auto",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=10 n=10",
+      "m": 10,
+      "n": 10,
+      "scored": true,
+      "reps": 1646,
+      "reps_orig": 34,
+      "t_original_ms_mean": 14.9143,
+      "t_original_ms_std": 0.0547,
+      "t_solution_ms_mean": 0.2435,
+      "t_solution_ms_std": 0.0005,
+      "speedup": 61.2504
+    },
+    {
+      "label": "m=14 n=14",
+      "m": 14,
+      "n": 14,
+      "scored": true,
+      "reps": 1744,
+      "reps_orig": 18,
+      "t_original_ms_mean": 28.8148,
+      "t_original_ms_std": 0.0966,
+      "t_solution_ms_mean": 0.2454,
+      "t_solution_ms_std": 0.0002,
+      "speedup": 117.3996
+    },
+    {
+      "label": "m=16 n=16",
+      "m": 16,
+      "n": 16,
+      "scored": true,
+      "reps": 1632,
+      "reps_orig": 14,
+      "t_original_ms_mean": 38.9235,
+      "t_original_ms_std": 0.1267,
+      "t_solution_ms_mean": 0.2475,
+      "t_solution_ms_std": 0.0003,
+      "speedup": 157.2448
+    },
+    {
+      "label": "m=18 n=18",
+      "m": 18,
+      "n": 18,
+      "scored": true,
+      "reps": 1724,
+      "reps_orig": 10,
+      "t_original_ms_mean": 50.8393,
+      "t_original_ms_std": 0.0375,
+      "t_solution_ms_mean": 0.2493,
+      "t_solution_ms_std": 0.0009,
+      "speedup": 203.9043
+    },
+    {
+      "label": "m=20 n=20",
+      "m": 20,
+      "n": 20,
+      "scored": true,
+      "reps": 1712,
+      "reps_orig": 8,
+      "t_original_ms_mean": 65.9384,
+      "t_original_ms_std": 0.0811,
+      "t_solution_ms_mean": 0.2492,
+      "t_solution_ms_std": 0.0002,
+      "speedup": 264.5585
+    },
+    {
+      "label": "m=10 n=20",
+      "m": 10,
+      "n": 20,
+      "scored": true,
+      "reps": 1713,
+      "reps_orig": 15,
+      "t_original_ms_mean": 33.3983,
+      "t_original_ms_std": 0.0117,
+      "t_solution_ms_mean": 0.2499,
+      "t_solution_ms_std": 0.0005,
+      "speedup": 133.6574
+    },
+    {
+      "label": "near-coprime-guard (m=19 n=20)",
+      "m": 19,
+      "n": 20,
+      "scored": false,
+      "reps": 1079,
+      "reps_orig": 2,
+      "t_original_ms_mean": 342.2973,
+      "t_original_ms_std": 0.0583,
+      "t_solution_ms_mean": 0.3545,
+      "t_solution_ms_std": 0.0007,
+      "speedup": 965.5054
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167021",
+    "array_job_id": "2167017",
+    "array_task_id": "3",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 25,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

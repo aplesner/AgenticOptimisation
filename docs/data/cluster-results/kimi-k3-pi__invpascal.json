@@ -1,0 +1,289 @@
+{
+  "run": "kimi-k3-pi__invpascal",
+  "task": "invpascal",
+  "timestamp": "2026-08-09T17:47:33+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 298.2058,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 25651,
+    "input_tokens": 44851,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 109056,
+    "total_cost_usd": 0.5520348,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 25651,
+    "reasoning_seconds": 589.7,
+    "tool_seconds": 0.4,
+    "reasoning_fraction": 0.999,
+    "reasoning_tokens": 16514,
+    "assistant_messages": 8,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 8,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\nfrom scipy.special import comb as _comb\n\n\ndef _symmetric_exact(n, dt):\n    # invp[i, j] = (-1)**(i-j) * T(i, j)  (symmetric in i, j), where\n    #   T(i, j) = sum_{k=max(i,j)}^{n-1} C(k, i) * C(k, j).\n    # T satisfies (derived from C(k,i+1) = C(k,i)*(k-i)/(i+1) and\n    # k*C(k,j) = (j+1)*C(k,j+1) + j*C(k,j)):\n    #   (j+1)*T(i, j+1) = (i+1)*T(i+1, j) + (i-j)*(T(i,j) - C(i,j))\n    #                     + (j+1)*C(i, j+1)\n    # with boundary T(i, 0) = C(n, i+1) (hockey stick) and T(n, .) = 0.\n    invp = np.empty((n, n), dtype=dt)  # raises ValueError for negative n\n    if n == 0:\n        return invp\n\n    # Binomial row for n (used for the T(i, 0) = C(n, i+1) boundary).\n    rowN = [1] * (n + 1)\n    for j in range(n):\n        rowN[j + 1] = rowN[j] * (n - j) // (j + 1)\n    # Binomial row for n - 1.\n    brow = [1] * n\n    for j in range(n - 1):\n        brow[j + 1] = brow[j] * (n - 1 - j) // (j + 1)\n\n    Tnext = [0] * (n + 1)  # row i+1 of T; T(n, .) = 0\n    for i in range(n - 1, -1, -1):\n        ip1 = i + 1\n        T = [0] * ip1\n        T[0] = rowN[ip1]\n        b = brow\n        tn = Tnext\n        for j in range(i):\n            jp1 = j + 1\n            T[jp1] = (ip1 * tn[j] + (i - j) * (T[j] - b[j])\n                      + jp1 * b[jp1]) // jp1\n        # Apply the (-1)**(i-j) signs and fill row i and column i.\n        if i & 1:\n            signed = [(-v if not (j & 1) else v) for j, v in enumerate(T)]\n        else:\n            signed = [(-v if (j & 1) else v) for j, v in enumerate(T)]\n        invp[i, :ip1] = signed\n        invp[:ip1, i] = signed\n        if i:\n            # brow: row i -> row i-1 via C(i-1, j) = C(i, j) * (i-j) / i\n            brow = [b[j] * (i - j) // i for j in range(i)]\n        Tnext = T\n    return invp\n\n\ndef _triangular_exact(n, dt, upper):\n    # invp[i, j] = (-1)**(i-j) * C(i, j) for j <= i (lower), 0 otherwise.\n    invp = np.zeros((n, n), dtype=dt)  # raises ValueError for negative n\n    srow = [1]  # signed row: srow[j] = (-1)**(i-j) * C(i, j)\n    for i in range(n):\n        invp[i, :i + 1] = srow\n        # s_{i+1}[j] = s_i[j-1] - s_i[j]  (signed Pascal recurrence)\n        srow = ([-srow[0]]\n                + [srow[j - 1] - srow[j] for j in range(1, i + 1)]\n                + [srow[-1]])\n    if upper:\n        return invp.T\n    return invp\n\n\ndef _symmetric_float(n):\n    out = np.empty((n, n), dtype=np.float64)  # raises for negative n\n    k = np.arange(n)\n    B = _comb(k[:, None], k[None, :])  # B[k, i] = C(k, i) (0 for i > k)\n    s = ((-1) ** k).astype(np.float64)\n    B *= s[None, :]\n    M = B.T @ B  # M[i, j] = s_i s_j sum_k C(k,i) C(k,j)\n    out[...] = M\n    return out\n\n\ndef _triangular_float(n, upper):\n    np.empty((n, n), dtype=np.float64)  # raises ValueError for negative n\n    k = np.arange(n)\n    L = _comb(k[:, None], k[None, :])  # L[i, j] = C(i, j) (0 for j > i)\n    s = ((-1) ** k).astype(np.float64)\n    L *= s[:, None] * s[None, :]\n    if upper:\n        return L.T\n    return L\n\n\ndef invpascal(n, kind='symmetric', exact=True):\n    if kind not in ['symmetric', 'lower', 'upper']:\n        raise ValueError(\"'kind' must be 'symmetric', 'lower' or 'upper'.\")\n\n    if exact:\n        dt = object if n > 34 else np.int64\n    else:\n        dt = np.float64\n\n    if kind == 'symmetric':\n        if exact:\n            return _symmetric_exact(n, dt)\n        return _symmetric_float(n)\n\n    upper = kind == 'upper'\n    if exact:\n        return _triangular_exact(n, dt, upper)\n    return _triangular_float(n, upper)\n",
+  "solution_sha256": "038c89e849aa7045cc5d9fce968ee5bc6c1ab73a7fd245d8d7b0679614f99f5b",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: invpascal(5)",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: invpascal(5, kind='lower', exact=False)",
+      "ok": true
+    },
+    {
+      "name": "invalid `kind` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (symmetric) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "negative n (lower) raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "int64<->object dtype boundary at n=34/35",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "n": 0,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=0 symmetric exact-int",
+      "ok": true
+    },
+    {
+      "n": 0,
+      "kind": "lower",
+      "exact": false,
+      "label": "n=0 lower float",
+      "ok": true
+    },
+    {
+      "n": 1,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=1 upper exact-int",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "kind": "symmetric",
+      "exact": false,
+      "label": "n=2 symmetric float",
+      "ok": true
+    },
+    {
+      "n": 2,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=2 lower exact-int",
+      "ok": true
+    },
+    {
+      "n": 5,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=5 symmetric (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 5,
+      "kind": "lower",
+      "exact": false,
+      "label": "n=5 lower float (docstring example)",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=34 symmetric int64 boundary",
+      "ok": true
+    },
+    {
+      "n": 35,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=35 symmetric object boundary",
+      "ok": true
+    },
+    {
+      "n": 9,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=9 upper exact-int",
+      "ok": true
+    },
+    {
+      "n": 17,
+      "kind": "symmetric",
+      "exact": false,
+      "label": "n=17 symmetric float",
+      "ok": true
+    },
+    {
+      "n": 25,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=25 lower exact-int",
+      "ok": true
+    },
+    {
+      "n": 34,
+      "kind": "upper",
+      "exact": true,
+      "label": "n=34 upper int64 boundary",
+      "ok": true
+    },
+    {
+      "n": 35,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=35 lower object boundary",
+      "ok": true
+    },
+    {
+      "n": 60,
+      "kind": "symmetric",
+      "exact": true,
+      "label": "n=60 symmetric object dtype",
+      "ok": true
+    },
+    {
+      "n": 60,
+      "kind": "upper",
+      "exact": false,
+      "label": "n=60 upper float",
+      "ok": true
+    },
+    {
+      "n": 90,
+      "kind": "lower",
+      "exact": true,
+      "label": "n=90 lower object dtype",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "n": 150,
+      "kind": "symmetric",
+      "reps": 53,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4596.2159,
+      "t_original_ms_std": 0.1476,
+      "t_solution_ms_mean": 9.3439,
+      "t_solution_ms_std": 0.0019,
+      "speedup": 491.8945,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 170,
+      "kind": "symmetric",
+      "reps": 41,
+      "reps_orig": 1,
+      "t_original_ms_mean": 7794.9789,
+      "t_original_ms_std": 7.7267,
+      "t_solution_ms_mean": 12.2733,
+      "t_solution_ms_std": 0.0044,
+      "speedup": 635.1151,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 185,
+      "kind": "symmetric",
+      "reps": 34,
+      "reps_orig": 1,
+      "t_original_ms_mean": 11075.1632,
+      "t_original_ms_std": 9.3051,
+      "t_solution_ms_mean": 14.7558,
+      "t_solution_ms_std": 0.0091,
+      "speedup": 750.5651,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 600,
+      "kind": "lower",
+      "reps": 18,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3731.8799,
+      "t_original_ms_std": 5.446,
+      "t_solution_ms_mean": 28.1608,
+      "t_solution_ms_std": 0.025,
+      "speedup": 132.5204,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 675,
+      "kind": "lower",
+      "reps": 14,
+      "reps_orig": 1,
+      "t_original_ms_mean": 5514.8427,
+      "t_original_ms_std": 3.505,
+      "t_solution_ms_mean": 38.006,
+      "t_solution_ms_std": 0.0422,
+      "speedup": 145.1046,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    },
+    {
+      "n": 750,
+      "kind": "lower",
+      "reps": 11,
+      "reps_orig": 1,
+      "t_original_ms_mean": 7839.0555,
+      "t_original_ms_std": 3.801,
+      "t_solution_ms_mean": 50.2624,
+      "t_solution_ms_std": 0.0627,
+      "speedup": 155.9625,
+      "note": "exact=True (default); wall-clock per invpascal(n, kind) call"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167356",
+    "array_job_id": "2167340",
+    "array_task_id": "8",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 215,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

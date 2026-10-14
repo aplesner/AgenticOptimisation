@@ -1,0 +1,229 @@
+{
+  "run": "gpt-5-6-luna-openai__boxcox-normmax",
+  "task": "boxcox-normmax",
+  "timestamp": "2026-08-09T10:34:31+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.3816,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 11926,
+    "input_tokens": 90,
+    "cache_creation_input_tokens": 54716,
+    "cache_read_input_tokens": 797266,
+    "total_cost_usd": 0.21976760000000006,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 11926,
+    "reasoning_seconds": 229.4,
+    "tool_seconds": 340.0,
+    "reasoning_fraction": 0.403,
+    "reasoning_tokens": 5453,
+    "assistant_messages": 30,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 36,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import warnings\n\nimport numpy as np\nfrom scipy import optimize, special, stats\n\n\ndef boxcox_normmax(x, brack=None, method='pearsonr', optimizer=None, *,\n                   ymax=None, nan_policy='propagate'):\n    \"\"\"Find the Box-Cox parameter that best normalizes ``x``.\n\n    This is a standalone implementation of the corresponding SciPy routine.\n    The Pearson objective uses the fact that the Box-Cox transform is\n    monotone on the accepted domain, so the input only needs to be sorted\n    once rather than once per objective evaluation.\n    \"\"\"\n    x = np.asarray(x)\n\n    # Match the ordering and useful behavior of scipy's NaN policy helper.\n    policies = {'propagate', 'raise', 'omit'}\n    if nan_policy not in policies:\n        raise ValueError(f\"nan_policy must be one of {policies}.\")\n\n    contains_nan = False\n    if x.size:\n        if np.issubdtype(x.dtype, np.inexact):\n            contains_nan = bool(np.isnan(x).any())\n        elif x.dtype == object:\n            for value in x.ravel():\n                if isinstance(value, (float, complex, np.floating, np.complexfloating)):\n                    if np.isnan(value):\n                        contains_nan = True\n                        break\n\n    if contains_nan:\n        if nan_policy == 'raise':\n            raise ValueError(\"The input contains nan values\")\n        if nan_policy == 'propagate':\n            nan_dtype = x.dtype if np.issubdtype(x.dtype, np.floating) else np.float64\n            nan = np.asarray(np.nan, dtype=nan_dtype)[()]\n            return np.asarray([nan, nan]) if method == 'all' else nan\n        x = x[~np.isnan(x)]\n\n    if not np.all(np.isfinite(x) & (x >= 0)):\n        message = (\"The `x` argument of `boxcox_normmax` must contain \"\n                   \"only positive, finite, real numbers.\")\n        raise ValueError(message)\n\n    end_msg = \"exceed specified `ymax`.\"\n    if ymax is None:\n        dtype = x.dtype if np.issubdtype(x.dtype, np.floating) else np.float64\n        # Safety factor because special.boxcox can overflow prematurely.\n        ymax = np.finfo(dtype).max / 10000\n        end_msg = f\"overflow in {dtype}.\"\n    elif ymax <= 0:\n        raise ValueError(\"`ymax` must be strictly positive\")\n\n    if optimizer is None:\n        if brack is None:\n            brack = (-2.0, 2.0)\n\n        def _optimizer(func, args):\n            return optimize.brent(func, args=args, brack=brack)\n    else:\n        if not callable(optimizer):\n            raise ValueError(\"`optimizer` must be a callable\")\n        if brack is not None:\n            raise ValueError(\"`brack` must be None if `optimizer` is given\")\n\n        def _optimizer(func, args):\n            def func_wrapped(value):\n                return func(value, *args)\n            return getattr(optimizer(func_wrapped), 'x', None)\n\n    def _uniform_order_statistic_medians(n):\n        v = np.empty(n, dtype=np.float64)\n        v[-1] = 0.5 ** (1.0 / n)\n        v[0] = 1 - v[-1]\n        i = np.arange(2, n)\n        v[1:-1] = (i - 0.3175) / (n + 0.365)\n        return v\n\n    def _pearsonr(data):\n        osm_uniform = _uniform_order_statistic_medians(len(data))\n        xvals = stats.norm.ppf(osm_uniform)\n        # Box-Cox is monotonic for x >= 0.  Sorting x once removes the\n        # repeated O(n log n) sort from Brent's objective evaluations.\n        sorted_data = np.sort(data) if data.ndim == 1 else None\n\n        def evaluate(lmbda, expected, samps):\n            if sorted_data is None:\n                yvals = np.sort(special.boxcox(samps, lmbda))\n            else:\n                yvals = special.boxcox(sorted_data, lmbda)\n                # The fallback protects parity for any unusual floating-point\n                # inversion (and for NaNs/infinities from custom optimizers).\n                if yvals.size > 1 and not np.all(yvals[:-1] <= yvals[1:]):\n                    yvals = np.sort(special.boxcox(samps, lmbda))\n            r, prob = stats.pearsonr(expected, yvals)\n            return 1 - r\n\n        return _optimizer(evaluate, args=(xvals, data))\n\n    def _mle(data):\n        def evaluate(lmbda, samps):\n            return -stats.boxcox_llf(lmbda, samps)\n        return _optimizer(evaluate, args=(data,))\n\n    def _all(data):\n        result = np.empty(2, dtype=float)\n        result[0] = _pearsonr(data)\n        result[1] = _mle(data)\n        return result\n\n    methods = {'pearsonr': _pearsonr, 'mle': _mle, 'all': _all}\n    if method not in methods:\n        raise ValueError(f\"Method {method} not recognized.\")\n\n    res = methods[method](x)\n\n    if res is None:\n        message = (\"The `optimizer` argument of `boxcox_normmax` must return \"\n                   \"an object containing the optimal `lmbda` in attribute `x`.\")\n        raise ValueError(message)\n    elif not np.isinf(ymax):\n        xmax, xmin = np.max(x), np.min(x)\n        if xmin >= 1:\n            x_treme = xmax\n        elif xmax <= 1:\n            x_treme = xmin\n        else:\n            indicator = special.boxcox(xmax, res) > abs(special.boxcox(xmin, res))\n            if isinstance(res, np.ndarray):\n                indicator = indicator[1]\n            x_treme = xmax if indicator else xmin\n\n        mask = abs(special.boxcox(x_treme, res)) > ymax\n        if np.any(mask):\n            message = (\n                f\"The optimal lambda is {res}, but the returned lambda is the \"\n                f\"constrained optimum to ensure that the maximum or the minimum \"\n                f\"of the transformed data does not \" + end_msg\n            )\n            warnings.warn(message, stacklevel=2)\n            num = special.lambertw(\n                -(x_treme ** (-1 / (ymax * np.sign(x_treme - 1))))\n                * np.log(x_treme) / (ymax * np.sign(x_treme - 1)), k=-1)\n            constrained_res = np.real(\n                -num / np.log(x_treme) - 1 / (ymax * np.sign(x_treme - 1)))\n            if isinstance(res, np.ndarray):\n                res[mask] = constrained_res\n            else:\n                res = constrained_res\n\n    return res\n",
+  "solution_sha256": "fee250cf794bab2d145b088535e51a18c464e972ced829afc0c905dce4045a2b",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches pinned default (method='pearsonr') on a docstring-style sample",
+      "ok": true
+    },
+    {
+      "name": "negative value in x raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "invalid `method` raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "method='all' returns a length-2 vector matching the pinned values",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=30 default (method='pearsonr')",
+      "ok": true
+    },
+    {
+      "label": "tiny n=3",
+      "ok": true
+    },
+    {
+      "label": "n=10",
+      "ok": true
+    },
+    {
+      "label": "n=500",
+      "ok": true
+    },
+    {
+      "label": "n=5000 (many Brent iterations)",
+      "ok": true
+    },
+    {
+      "label": "method='mle' n=50",
+      "ok": true
+    },
+    {
+      "label": "method='mle' n=2000",
+      "ok": true
+    },
+    {
+      "label": "method='mle' constant input (degenerate, no exception)",
+      "ok": true
+    },
+    {
+      "label": "method='all' n=200 -> length-2 vector",
+      "ok": true
+    },
+    {
+      "label": "custom optimizer callable (bounded [6,7])",
+      "ok": true
+    },
+    {
+      "label": "explicit brack override (-1, 3)",
+      "ok": true
+    },
+    {
+      "label": "nan_policy='propagate' with NaN present",
+      "ok": true
+    },
+    {
+      "label": "nan_policy='omit' with NaN present",
+      "ok": true
+    },
+    {
+      "label": "nan_policy='raise' with NaN present -> error",
+      "ok": true
+    },
+    {
+      "label": "negative value in x -> error",
+      "ok": true
+    },
+    {
+      "label": "invalid method -> error",
+      "ok": true
+    },
+    {
+      "label": "explicit small ymax forces constrained branch (pearsonr)",
+      "ok": true
+    },
+    {
+      "label": "explicit small ymax forces constrained branch (mle)",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=1000",
+      "n": 1000,
+      "kwargs": {},
+      "scored": true,
+      "reps": 44,
+      "reps_orig": 41,
+      "t_original_ms_mean": 12.2489,
+      "t_original_ms_std": 0.0168,
+      "t_solution_ms_mean": 11.41,
+      "t_solution_ms_std": 0.054,
+      "speedup": 1.0735
+    },
+    {
+      "label": "n=10000",
+      "n": 10000,
+      "kwargs": {},
+      "scored": true,
+      "reps": 22,
+      "reps_orig": 16,
+      "t_original_ms_mean": 31.3295,
+      "t_original_ms_std": 0.112,
+      "t_solution_ms_mean": 23.5862,
+      "t_solution_ms_std": 0.1851,
+      "speedup": 1.3283
+    },
+    {
+      "label": "n=100000",
+      "n": 100000,
+      "kwargs": {},
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 2,
+      "t_original_ms_mean": 310.6899,
+      "t_original_ms_std": 0.8018,
+      "t_solution_ms_mean": 193.8124,
+      "t_solution_ms_std": 0.5622,
+      "speedup": 1.603
+    },
+    {
+      "label": "n=1000000",
+      "n": 1000000,
+      "kwargs": {},
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3039.2749,
+      "t_original_ms_std": 4.4861,
+      "t_solution_ms_mean": 1906.7558,
+      "t_solution_ms_std": 1.7905,
+      "speedup": 1.594
+    },
+    {
+      "label": "method='mle'-guard (n=200000)",
+      "n": 200000,
+      "kwargs": {
+        "method": "mle"
+      },
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 756.7485,
+      "t_original_ms_std": 0.282,
+      "t_solution_ms_mean": 756.8225,
+      "t_solution_ms_std": 0.366,
+      "speedup": 0.9999
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167019",
+    "array_job_id": "2167017",
+    "array_task_id": "1",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 47,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

@@ -1,0 +1,270 @@
+{
+  "run": "gpt-5-6-luna-openai__spalde",
+  "task": "spalde",
+  "timestamp": "2026-08-09T11:19:59+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 23.5863,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 15730,
+    "input_tokens": 120,
+    "cache_creation_input_tokens": 55821,
+    "cache_read_input_tokens": 1350522,
+    "total_cost_usd": 0.29932845,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 15730,
+    "reasoning_seconds": 298.2,
+    "tool_seconds": 45.6,
+    "reasoning_fraction": 0.867,
+    "reasoning_tokens": 7938,
+    "assistant_messages": 40,
+    "stop_reason": "completed",
+    "tool_calls": 37,
+    "wall_seconds": 437.3,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nfrom scipy.interpolate import _fitpack\n\n\ndef spalde(x, tck):\n    t, c, k = tck\n    x = np.atleast_1d(np.asarray(x, dtype=np.float64))\n\n    # Keep the pinned implementation's indexing behavior for empty input.\n    if x.size == 0:\n        x[0]\n\n    t = np.asarray(t, dtype=np.float64)\n    c = np.asarray(c, dtype=np.float64)\n    if np.any(x < t[k]) or np.any(x > t[-k - 1]):\n        raise TypeError(\"Invalid input data. t(k)<=x<=t(n-k+1) must hold.\")\n\n    if x.size == 1:\n        values = np.empty(k + 1, dtype=np.float64)\n        for d in range(k + 1):\n            y, ier = (_fitpack.splev(t, c, k, x, 0) if d == 0\n                      else _fitpack.splder(t, c, k, d, x, 0))\n            if ier:\n                raise TypeError(\"An error occurred\")\n            values[d] = y[0]\n        return values\n\n    values = np.empty((x.size, k + 1), dtype=np.float64)\n    for d in range(k + 1):\n        y, ier = (_fitpack.splev(t, c, k, x, 0) if d == 0\n                  else _fitpack.splder(t, c, k, d, x, 0))\n        if ier:\n            raise TypeError(\"An error occurred\")\n        values[:, d] = y\n    return [row for row in values]\n",
+  "solution_sha256": "ac4bd65f86320ae53d2d78e658605f3e99cf76b9a3a0285fd5c3d98ae602a16e",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring tck over a batch of points",
+      "ok": true
+    },
+    {
+      "name": "accepts a bare scalar (non-array) x",
+      "ok": true
+    },
+    {
+      "name": "single-point query returns an unwrapped (k+1,) array, not a list",
+      "ok": true
+    },
+    {
+      "name": "multi-point query returns a list of (k+1,) arrays",
+      "ok": true
+    },
+    {
+      "name": "out-of-domain x raises the same exception type (TypeError)",
+      "ok": true
+    },
+    {
+      "name": "empty x raises the same exception type (IndexError)",
+      "ok": true
+    },
+    {
+      "name": "preserves input order for an unsorted query batch",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring tck, many points",
+      "ok": true
+    },
+    {
+      "label": "k=3 scalar float x",
+      "ok": true
+    },
+    {
+      "label": "k=3 single-element array x",
+      "ok": true
+    },
+    {
+      "label": "k=3 0-d array x",
+      "ok": true
+    },
+    {
+      "label": "k=3 two points",
+      "ok": true
+    },
+    {
+      "label": "k=3 plain python list x",
+      "ok": true
+    },
+    {
+      "label": "k=3 exact lower boundary",
+      "ok": true
+    },
+    {
+      "label": "k=3 exact upper boundary",
+      "ok": true
+    },
+    {
+      "label": "k=3 boundary pair (lo, hi)",
+      "ok": true
+    },
+    {
+      "label": "k=3 unsorted + duplicate points",
+      "ok": true
+    },
+    {
+      "label": "k=3 tck given as python lists",
+      "ok": true
+    },
+    {
+      "label": "k=3 below-domain raises TypeError",
+      "ok": true
+    },
+    {
+      "label": "k=3 above-domain raises TypeError",
+      "ok": true
+    },
+    {
+      "label": "k=3 mixed in/out-of-domain raises TypeError",
+      "ok": true
+    },
+    {
+      "label": "k=3 empty array raises IndexError",
+      "ok": true
+    },
+    {
+      "label": "k=3 large safety-net batch (n=800)",
+      "ok": true
+    },
+    {
+      "label": "k=1 batch of 50 points",
+      "ok": true
+    },
+    {
+      "label": "k=1 single point",
+      "ok": true
+    },
+    {
+      "label": "k=2 batch of 50 points",
+      "ok": true
+    },
+    {
+      "label": "k=2 single point",
+      "ok": true
+    },
+    {
+      "label": "k=4 batch of 50 points",
+      "ok": true
+    },
+    {
+      "label": "k=4 single point",
+      "ok": true
+    },
+    {
+      "label": "k=5 batch of 50 points",
+      "ok": true
+    },
+    {
+      "label": "k=5 single point",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=1 single point (guard)",
+      "n": 1,
+      "scored": false,
+      "reps": 8876,
+      "reps_orig": 10000,
+      "t_original_ms_mean": 0.006,
+      "t_original_ms_std": 0.0002,
+      "t_solution_ms_mean": 0.0307,
+      "t_solution_ms_std": 0.0001,
+      "speedup": 0.1943
+    },
+    {
+      "label": "n=1000",
+      "n": 1000,
+      "scored": true,
+      "reps": 1150,
+      "reps_orig": 65,
+      "t_original_ms_mean": 7.8709,
+      "t_original_ms_std": 0.038,
+      "t_solution_ms_mean": 0.3621,
+      "t_solution_ms_std": 0.001,
+      "speedup": 21.739
+    },
+    {
+      "label": "n=4000",
+      "n": 4000,
+      "scored": true,
+      "reps": 318,
+      "reps_orig": 17,
+      "t_original_ms_mean": 31.0375,
+      "t_original_ms_std": 0.0623,
+      "t_solution_ms_mean": 1.291,
+      "t_solution_ms_std": 0.0006,
+      "speedup": 24.0407
+    },
+    {
+      "label": "n=16000",
+      "n": 16000,
+      "scored": true,
+      "reps": 96,
+      "reps_orig": 5,
+      "t_original_ms_mean": 125.8811,
+      "t_original_ms_std": 1.288,
+      "t_solution_ms_mean": 4.9214,
+      "t_solution_ms_std": 0.0075,
+      "speedup": 25.5784
+    },
+    {
+      "label": "n=64000",
+      "n": 64000,
+      "scored": true,
+      "reps": 24,
+      "reps_orig": 1,
+      "t_original_ms_mean": 506.3213,
+      "t_original_ms_std": 0.0668,
+      "t_solution_ms_mean": 20.7857,
+      "t_solution_ms_std": 0.0539,
+      "speedup": 24.3591
+    },
+    {
+      "label": "n=256000",
+      "n": 256000,
+      "scored": true,
+      "reps": 6,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2031.6326,
+      "t_original_ms_std": 6.0666,
+      "t_solution_ms_mean": 90.6295,
+      "t_solution_ms_std": 0.6756,
+      "speedup": 22.4169
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167072",
+    "array_job_id": "2167017",
+    "array_task_id": "27",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 29,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

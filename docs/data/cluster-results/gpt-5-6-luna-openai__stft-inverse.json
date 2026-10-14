@@ -1,0 +1,246 @@
+{
+  "run": "gpt-5-6-luna-openai__stft-inverse",
+  "task": "stft-inverse",
+  "timestamp": "2026-08-09T11:24:59+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 10.5626,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 26243,
+    "input_tokens": 150,
+    "cache_creation_input_tokens": 74520,
+    "cache_read_input_tokens": 2502644,
+    "total_cost_usd": 0.5010224,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 26243,
+    "reasoning_seconds": 431.9,
+    "tool_seconds": 148.3,
+    "reasoning_fraction": 0.744,
+    "reasoning_tokens": 13688,
+    "assistant_messages": 50,
+    "stop_reason": "completed",
+    "tool_calls": 58,
+    "wall_seconds": 581.1,
+    "exit_code": 0
+  },
+  "solution_source": "import numpy as np\nimport scipy.fft as _fft\n\n\ndef istft(win, hop, fs, S, *, fft_mode='onesided', mfft=None, phase_shift=0,\n          dual_win=None, k0=0, k1=None):\n    \"\"\"Fast inverse STFT compatible with the pinned ShortTimeFFT method.\"\"\"\n    # The constructor checks these before istft gets to inspect S.  The normal\n    # benchmark inputs satisfy them, but retaining the checks also keeps the\n    # failure mode compatible for direct callers.\n    if not (win.ndim == 1 and win.size > 0):\n        raise ValueError(f\"Parameter win must be 1d, but win.shape={win.shape}!\")\n    if not np.all(np.isfinite(win)):\n        raise ValueError(\"Parameter win must have finite entries!\")\n    if not (hop >= 1 and isinstance(hop, (int, np.integer))):\n        raise ValueError(f\"Parameter hop={hop} is not an integer >= 1!\")\n    if fft_mode not in ('twosided', 'centered', 'onesided', 'onesided2X'):\n        raise ValueError(f\"fft_mode='{fft_mode}' is invalid!\")\n    if fft_mode in ('onesided', 'onesided2X') and np.iscomplexobj(win):\n        raise ValueError(\"One-sided spectra are not allowed for complex-valued windows!\")\n    if fft_mode == 'onesided2X':\n        # With this function's constructor-equivalent arguments there is no\n        # scale_to setting, so the pinned constructor rejects this mode.\n        raise ValueError(\"For scaling is None, fft_mode='onesided2X' is invalid!\")\n    if mfft is None:\n        mfft = len(win)\n    if not (mfft >= len(win)):\n        raise ValueError(f\"Attribute mfft={mfft} needs to be at least the window length!\")\n    if phase_shift is not None:\n        if not isinstance(phase_shift, (int, np.integer)):\n            raise ValueError(\"phase_shift needs to be an integer or None!\")\n        if not (-mfft < phase_shift < mfft):\n            raise ValueError(\"phase_shift is outside the permitted range!\")\n\n    if dual_win is not None:\n        if dual_win.shape != win.shape:\n            raise ValueError(f\"dual_win.shape={dual_win.shape} must equal win.shape={win.shape}!\")\n        if not np.all(np.isfinite(dual_win)):\n            raise ValueError(\"Parameter dual_win must be a finite array!\")\n\n    m = len(win)\n    mmid = m // 2\n    n_min = m - mmid\n    hop = int(hop)\n    mfft = int(mfft)\n    f_pts = mfft // 2 + 1 if fft_mode == 'onesided' else mfft\n\n    if S.shape[0] != f_pts:\n        raise ValueError(f\"S.shape[0]={S.shape[0]} must be equal to f_pts={f_pts}!\")\n\n    # This is ShortTimeFFT._pre_padding, written inline to avoid constructing\n    # an object.  It determines both the first legal slice and its start.\n    w2 = win.real**2 + win.imag**2\n    k_min = None\n    p_min = None\n    n0 = -mmid\n    for p_, n_ in enumerate(range(n0, n0 - m - 1, -hop)):\n        n_next = n_ - hop\n        if n_next + m <= 0 or np.all(w2[n_next:] == 0):\n            k_min, p_min = n_, -p_\n            break\n    if p_min is None:  # only reachable for pathological nonstandard arrays\n        raise RuntimeError(\"Could not determine the pre-padding range\")\n\n    # ShortTimeFFT._post_padding(n), needed first for the minimum-slice\n    # validation and later for p_max(k1).\n    q2 = n_min // hop + 1\n    q1_post = max((n_min - m) // hop - 1, -1)\n    kk = q1_post * hop - mmid\n    pmax_min = None\n    for q_, k_ in enumerate(range(kk, n_min + m, hop), start=q1_post):\n        n_next = k_ + hop\n        if n_next >= n_min or np.all(w2[:n_min - n_next] == 0):\n            pmax_min = q_ + 1\n            break\n    if pmax_min is None:\n        raise RuntimeError(\"Could not determine the post-padding range\")\n    q_num = pmax_min - p_min\n    if not (S.shape[1] >= q_num):\n        raise ValueError(f\"S.shape[1]={S.shape[1]} needs to have at least {q_num} slices!\")\n\n    q_max = S.shape[1] + p_min\n    k_max = (q_max - 1) * hop + m - mmid\n    k1 = k_max if k1 is None else k1\n    if not (k_min <= k0 < k1 <= k_max):\n        raise ValueError(f\"({k_min=}) <= ({k0=}) < ({k1=}) <= ({k_max=}) is false!\")\n    num_pts = k1 - k0\n    if not (num_pts >= n_min):\n        raise ValueError(f\"({k1=}) - ({k0=}) = {num_pts} has to be at least the half the window length {n_min}!\")\n\n    # p_max(k1), again matching _post_padding exactly.  Its input validation\n    # is intentionally after the k0/k1 checks, as in the pinned method.\n    if k1 < n_min:\n        raise ValueError(f\"Parameter n must be >= ceil(m_num/2) = {n_min}!\")\n    q2 = k1 // hop + 1\n    q1_post = max((k1 - m) // hop - 1, -1)\n    kk = q1_post * hop - mmid\n    pmax_k1 = None\n    for q_, k_ in enumerate(range(kk, k1 + m, hop), start=q1_post):\n        n_next = k_ + hop\n        if n_next >= k1 or np.all(w2[:k1 - n_next] == 0):\n            pmax_k1 = q_ + 1\n            break\n    if pmax_k1 is None:\n        raise RuntimeError(\"Could not determine the post-padding range\")\n\n    q0 = k0 // hop + p_min if k0 >= 0 else k0 // hop\n    q1 = min(pmax_k1, q_max)\n    q0, q1 = int(q0), int(q1)\n    q_count = q1 - q0\n\n    # Transform every column in one batched FFT call.  The transpose gives\n    # scipy.fft the same last-axis layout as one invocation in the reference\n    # loop, while avoiding one Python/dispatch call per time slice.\n    col0, col1 = q0 - p_min, q1 - p_min\n    if col0 >= 0:\n        X = S[:, col0:col1].T\n    else:\n        # For a negative k0 the reference indexes columns one at a time;\n        # negative Python indices therefore wrap from the end of S.\n        X = S[:, np.arange(q0, q1) - p_min].T\n    if fft_mode == 'onesided':\n        xs = _fft.irfft(X, n=mfft, axis=-1)\n    elif fft_mode == 'twosided':\n        xs = _fft.ifft(X, n=mfft, axis=-1)\n    else:  # centered\n        xs = _fft.ifft(_fft.ifftshift(X, axes=-1), n=mfft, axis=-1)\n\n    if phase_shift is not None:\n        p_s = (int(phase_shift) + mmid) % m\n        xs = np.roll(xs, p_s, axis=-1)\n    xs = xs[..., :m]\n\n    if dual_win is None:\n        if hop > m:\n            raise ValueError(f\"hop={hop} is larger than window length of {m} => STFT not invertible!\")\n        if issubclass(win.dtype.type, np.integer):\n            raise ValueError(\"Parameter 'win' cannot be of integer type => STFT not invertible!\")\n        DD = w2.copy()\n        for kk in range(hop, m, hop):\n            DD[kk:] += w2[:-kk]\n            DD[:-kk] += w2[kk:]\n        relative_resolution = np.finfo(win.dtype).resolution * max(DD)\n        if not np.all(DD >= relative_resolution):\n            raise ValueError(\"Short-time Fourier Transform not invertible!\")\n        dual_win = win / DD\n\n    xs = xs * dual_win\n\n    # Preserve a quirk of the pinned loop at a clipped left edge: a slice\n    # whose whole window lies before k0 can pair a nonempty output slice with\n    # an empty source slice, which raises a broadcasting ValueError.  Usually\n    # this is not encountered (and the batched path below is the fast path),\n    # but it is part of the reference method's observable behavior.\n    kq0 = (k0 // hop) * hop\n    kq1 = (k1 // hop + (1 if k1 % hop else 0)) * hop\n    n_pts_ref = kq1 - kq0 + m - mmid\n    for q_check in (q0, q1 - 1):\n        if q0 <= q_check < q1:\n            old_i0 = q_check * hop - mmid\n            old_i1 = min(old_i0 + m, n_pts_ref + k0)\n            j0_check, j1_check = 0, old_i1 - old_i0\n            i0_check = old_i0\n            if old_i0 < k0:\n                j0_check += k0 - old_i0\n                i0_check = k0\n            t0, t1, _ = slice(i0_check - k0, old_i1 - k0).indices(n_pts_ref)\n            s0, s1, _ = slice(j0_check, j1_check).indices(m)\n            if t1 - t0 != s1 - s0:\n                raise ValueError(\"operands could not be broadcast together\")\n\n    # All windows have starts separated by hop.  Accumulate in hop-sized\n    # blocks instead of doing one indexed update per window.  There are only\n    # ceil(m/hop) block updates, and each update is over disjoint rows, so this\n    # is both safe for overlapping windows and much cheaper than a Python loop.\n    base = q0 * hop - mmid\n    total = q_count * hop + m - hop\n    out_dtype = float if fft_mode == 'onesided' else complex\n    out = np.zeros(total, dtype=out_dtype)\n    q_span = q_count * hop\n    for c in range(0, m, hop):\n        width = min(hop, m - c)\n        if width == hop:\n            view = out[c:c + q_span].reshape(q_count, hop)\n            view += xs[:, c:c + width]\n        else:\n            # The final, short chunk does not include the unused tail of an\n            # otherwise hop-wide block, so make its strided rows explicitly.\n            view = np.lib.stride_tricks.as_strided(\n                out[c:], shape=(q_count, width),\n                strides=(out.strides[0] * hop, out.strides[0]))\n            view += xs[:, c:c + width]\n\n    return out[int(k0 - base):int(k1 - base)]\n",
+  "solution_sha256": "139e775443c301799182a39f2fe8c634a0069242ac2010a5693414666edd30c3",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches reference on a basic default-kwargs call (dual_win=None)",
+      "ok": true
+    },
+    {
+      "name": "explicit dual_win produces the same result as the default None path",
+      "ok": true
+    },
+    {
+      "name": "S with wrong frequency-axis size raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "hop > len(win) with dual_win=None raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "pinned STFT output round-trips through the solution's ISTFT",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small hann, default kwargs, dual_win=None",
+      "ok": true
+    },
+    {
+      "label": "complex window + complex S, twosided, dual_win=None",
+      "ok": true
+    },
+    {
+      "label": "centered fft_mode, real x, dual_win=None",
+      "ok": true
+    },
+    {
+      "label": "nonzero phase_shift, dual_win=None",
+      "ok": true
+    },
+    {
+      "label": "oversampled mfft > m_num, dual_win=None",
+      "ok": true
+    },
+    {
+      "label": "explicit dual_win supplied (bypasses lazy compute)",
+      "ok": true
+    },
+    {
+      "label": "explicit k0/k1 sub-range",
+      "ok": true
+    },
+    {
+      "label": "minimal-length S (few segments), dual_win=None",
+      "ok": true
+    },
+    {
+      "label": "larger synthetic safety net, n=5000",
+      "ok": true
+    },
+    {
+      "label": "STFT -> ISTFT round trip (onesided)",
+      "ok": true
+    },
+    {
+      "label": "STFT -> ISTFT round trip (twosided, complex)",
+      "ok": true
+    },
+    {
+      "label": "S wrong frequency-axis size raises",
+      "ok": true
+    },
+    {
+      "label": "S time-axis too small raises",
+      "ok": true
+    },
+    {
+      "label": "dual_win wrong shape raises",
+      "ok": true
+    },
+    {
+      "label": "hop > len(win), dual_win=None raises (not invertible)",
+      "ok": true
+    },
+    {
+      "label": "k0 >= k1 raises",
+      "ok": true
+    },
+    {
+      "label": "k1-k0 shorter than ceil(m_num/2) raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "m=256 hop=64 n=2.2M",
+      "m": 256,
+      "hop": 64,
+      "n": 2200000,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2186.2346,
+      "t_original_ms_std": 2.0686,
+      "t_solution_ms_mean": 168.2711,
+      "t_solution_ms_std": 0.1929,
+      "speedup": 12.9923
+    },
+    {
+      "label": "m=512 hop=128 n=6M",
+      "m": 512,
+      "hop": 128,
+      "n": 6000000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3305.2523,
+      "t_original_ms_std": 1.5729,
+      "t_solution_ms_mean": 429.1979,
+      "t_solution_ms_std": 0.4866,
+      "speedup": 7.701
+    },
+    {
+      "label": "m=256 hop=64 n=4.5M",
+      "m": 256,
+      "hop": 64,
+      "n": 4500000,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4560.3908,
+      "t_original_ms_std": 8.9638,
+      "t_solution_ms_mean": 349.6641,
+      "t_solution_ms_std": 0.3946,
+      "speedup": 13.0422
+    },
+    {
+      "label": "m=512 hop=64 n=4M",
+      "m": 512,
+      "hop": 64,
+      "n": 4000000,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 4281.4346,
+      "t_original_ms_std": 7.0657,
+      "t_solution_ms_mean": 550.1383,
+      "t_solution_ms_std": 0.4485,
+      "speedup": 7.7825
+    },
+    {
+      "label": "m=256 hop=32 n=6M",
+      "m": 256,
+      "hop": 32,
+      "n": 6000000,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 12112.2957,
+      "t_original_ms_std": 16.4959,
+      "t_solution_ms_mean": 935.5498,
+      "t_solution_ms_std": 0.4525,
+      "speedup": 12.9467
+    },
+    {
+      "label": "ifft-dominated-guard m=65536 hop=32768 n=20M",
+      "m": 65536,
+      "hop": 32768,
+      "n": 20000000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 746.8009,
+      "t_original_ms_std": 2.2123,
+      "t_solution_ms_mean": 837.5756,
+      "t_solution_ms_std": 0.4249,
+      "speedup": 0.8916
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167075",
+    "array_job_id": "2167017",
+    "array_task_id": "30",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 190,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

@@ -1,0 +1,231 @@
+{
+  "run": "kimi-k3-pi__ndimage-histogram",
+  "task": "ndimage-histogram",
+  "timestamp": "2026-08-09T18:02:59+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 1.6146,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 20940,
+    "input_tokens": 76843,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 427008,
+    "total_cost_usd": 0.6727314,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 20940,
+    "reasoning_seconds": 589.9,
+    "tool_seconds": 9.3,
+    "reasoning_fraction": 0.984,
+    "reasoning_tokens": 12024,
+    "assistant_messages": 22,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 23,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"Fast implementation of scipy.ndimage.histogram.\n\nThe unlabeled paths delegate to ``np.histogram`` exactly like the pinned\nSciPy implementation.  The labeled + array-index path replaces SciPy's\nper-label Python loop of ``np.histogram`` calls with a single vectorized\nbinning:\n\n* every masked value is mapped to its bin with one ``np.searchsorted``\n  against the bin edges (this reproduces ``np.histogram``'s exact\n  comparison semantics, including the inclusive right-most edge),\n* every masked value is mapped to its requested-label row with one\n  ``np.searchsorted`` against the sorted unique requested labels,\n* a single ``np.bincount`` over ``row * bins + bin`` produces all\n  histograms at once.\n\nCorrectness notes (matching scipy/ndimage/_measurements.py behavior):\n\n* ``labels=None`` with an ``index`` raises ``ValueError``.\n* non-broadcastable ``labels`` raises ``ValueError``.\n* ``index`` values that cannot be cast to ``labels.dtype`` losslessly raise\n  ``ValueError``.\n* ``index`` values absent from ``labels`` yield ``None`` (the per-entry\n  default), and a missing scalar ``index`` returns plain ``None``.\n* bin edges are validated (ValueError on decreasing edges, as raised by\n  ``np.histogram``) exactly when the pinned code would actually invoke\n  ``np.histogram`` on a label slice, i.e. when at least one requested label\n  is present.\n\"\"\"\n\nimport numpy as np\n\n\ndef histogram(input, min, max, bins, labels=None, index=None):\n    _bins = np.linspace(min, max, bins + 1)\n\n    as_scalar = np.isscalar(index)\n    input = np.asarray(input)\n\n    if labels is None:\n        if index is not None:\n            raise ValueError(\"index without defined labels\")\n        return np.histogram(input.ravel(), _bins)[0]\n\n    labels = np.asarray(labels)\n\n    try:\n        input, labels = np.broadcast_arrays(input, labels)\n    except ValueError as e:\n        raise ValueError(\"input and labels must have the same shape \"\n                         \"(excepting dimensions with width 1)\") from e\n\n    if index is None:\n        return np.histogram(input[labels > 0], _bins)[0]\n\n    index = np.atleast_1d(index)\n    if np.any(index.astype(labels.dtype).astype(index.dtype) != index):\n        raise ValueError(f\"Cannot convert index values from <{index.dtype}> to \"\n                         f\"<{labels.dtype}> (labels' type) without loss of precision\")\n\n    index = index.astype(labels.dtype)\n\n    # Restrict to the label range that can possibly be requested\n    # (this also ravels the arrays).\n    lo = index.min()\n    hi = index.max()\n    mask = (labels >= lo) & (labels <= hi)\n    labels = labels[mask]\n    input = input[mask]\n\n    # Sort everything by label.\n    label_order = labels.argsort()\n    labels = labels[label_order]\n    input = input[label_order]\n\n    index_order = index.argsort()\n    sorted_index = index[index_order]\n\n    nidx = sorted_index.size\n\n    # Boundaries of each requested label's stretch in the sorted arrays.\n    slo = np.searchsorted(labels, sorted_index, side='left')\n    shi = np.searchsorted(labels, sorted_index, side='right')\n    present = slo < shi\n\n    if present.any():\n        # np.histogram would be called on at least one slice, so it would\n        # validate the bin edges; mirror that (equal edges are allowed,\n        # decreasing edges are not).\n        if np.any(_bins[:-1] > _bins[1:]):\n            raise ValueError(\"`bins` must increase monotonically, when an array\")\n\n        nb = _bins.size - 1\n\n        # Unique requested labels; inverse maps every entry of\n        # sorted_index to its unique-label row (duplicates share a row).\n        ulabels, _, inverse = np.unique(sorted_index, return_index=True,\n                                        return_inverse=True)\n        n_u = ulabels.size\n\n        # Bin index for every masked value, reproducing np.histogram's\n        # exact semantics: bin i is [edge[i], edge[i+1]) except the last\n        # bin which also includes edge[-1]; out-of-range values dropped.\n        bidx = np.searchsorted(_bins, input, side='right') - 1\n        valid = (input >= _bins[0]) & (input <= _bins[-1])\n        # bidx == nb happens for values >= last edge; among the valid ones\n        # that means value == last edge, which belongs to the last bin.\n        bidx = np.where(bidx == nb, nb - 1, bidx)\n\n        # Row (unique requested label) for every masked value; values whose\n        # label lies within the index range but was not requested are dropped.\n        row = np.searchsorted(ulabels, labels)\n        in_range = row < n_u\n        row = np.where(in_range, row, 0)\n        hit = in_range & (ulabels[row] == labels)\n\n        sel = valid & hit\n        counts = np.bincount(row[sel] * nb + bidx[sel],\n                             minlength=n_u * nb).reshape(n_u, nb)\n\n        temp = np.empty(index.shape, object)\n        for j in range(nidx):\n            if slo[j] < shi[j]:\n                temp[j] = counts[inverse[j]]\n            else:\n                temp[j] = None\n    else:\n        temp = np.empty(index.shape, object)\n        temp[:] = None\n\n    output = np.zeros(index.shape, object)\n    output[index_order] = temp\n    if as_scalar:\n        output = output[0]\n\n    return output\n",
+  "solution_sha256": "ae3918cd71da65b953fa74035f91f39f728048a16e6932e40b09cf4c89250209",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.ndimage.histogram",
+      "_measurements"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: histogram(a, 0, 1, 10)",
+      "ok": true
+    },
+    {
+      "name": "labels=None matches a plain np.histogram-style call",
+      "ok": true
+    },
+    {
+      "name": "matches on the realistic labels=+index= call shape",
+      "ok": true
+    },
+    {
+      "name": "index without labels raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "no-labels-no-index",
+      "ok": true
+    },
+    {
+      "label": "labels-no-index",
+      "ok": true
+    },
+    {
+      "label": "labels-scalar-index",
+      "ok": true
+    },
+    {
+      "label": "labels-scalar-index-numpy-int",
+      "ok": true
+    },
+    {
+      "label": "labels-list-index",
+      "ok": true
+    },
+    {
+      "label": "labels-index-missing-label",
+      "ok": true
+    },
+    {
+      "label": "labels-full-index-range",
+      "ok": true
+    },
+    {
+      "label": "boundary-values",
+      "ok": true
+    },
+    {
+      "label": "moderate-scale-many-labels",
+      "ok": true
+    },
+    {
+      "label": "labels-int32-dtype",
+      "ok": true
+    },
+    {
+      "label": "labels-int64-dtype",
+      "ok": true
+    },
+    {
+      "label": "single-bin",
+      "ok": true
+    },
+    {
+      "label": "2d-input",
+      "ok": true
+    },
+    {
+      "label": "integer-input-dtype",
+      "ok": true
+    },
+    {
+      "label": "invalid:index-without-labels",
+      "ok": true
+    },
+    {
+      "label": "invalid:labels-shape-mismatch",
+      "ok": true
+    },
+    {
+      "label": "invalid:non-monotonic-bins",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "few-labels",
+      "n_pixels": 4000000,
+      "n_labels": 60,
+      "bins": 32,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 2,
+      "t_original_ms_mean": 485.964,
+      "t_original_ms_std": 1.8532,
+      "t_solution_ms_mean": 489.4408,
+      "t_solution_ms_std": 0.5374,
+      "speedup": 0.9929
+    },
+    {
+      "label": "hundreds-of-labels",
+      "n_pixels": 4000000,
+      "n_labels": 2000,
+      "bins": 32,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 581.0538,
+      "t_original_ms_std": 0.6124,
+      "t_solution_ms_mean": 597.41,
+      "t_solution_ms_std": 2.8958,
+      "speedup": 0.9726
+    },
+    {
+      "label": "thousands-of-labels",
+      "n_pixels": 4000000,
+      "n_labels": 15000,
+      "bins": 32,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1150.0574,
+      "t_original_ms_std": 1.525,
+      "t_solution_ms_mean": 670.26,
+      "t_solution_ms_std": 0.5527,
+      "speedup": 1.7158
+    },
+    {
+      "label": "tens-of-thousands-of-labels",
+      "n_pixels": 4000000,
+      "n_labels": 60000,
+      "bins": 32,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3085.8261,
+      "t_original_ms_std": 1.5113,
+      "t_solution_ms_mean": 752.2912,
+      "t_solution_ms_std": 2.1129,
+      "speedup": 4.1019
+    },
+    {
+      "label": "no-labels-guard",
+      "n_pixels": 4000000,
+      "n_labels": 0,
+      "bins": 32,
+      "scored": false,
+      "reps": 3,
+      "reps_orig": 3,
+      "t_original_ms_mean": 218.2495,
+      "t_original_ms_std": 0.1052,
+      "t_solution_ms_mean": 218.4071,
+      "t_solution_ms_std": 0.2327,
+      "speedup": 0.9993
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167366",
+    "array_job_id": "2167340",
+    "array_task_id": "14",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 48,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

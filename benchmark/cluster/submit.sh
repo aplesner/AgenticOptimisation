@@ -45,11 +45,15 @@ if [[ -z "$exclusive" ]]; then
 fi
 
 if [[ $all == 1 ]]; then
+    # Enumerate by run_meta.json, not by workspace/solution.py: a run that
+    # produced no solution still has to reach the leaderboard as an explicit
+    # FAIL (see the unsolved handling below). Selecting on solution.py made
+    # unsolved tasks invisible to --all entirely.
     runs=()
     while IFS= read -r path; do
-        runs+=("$(basename "$(dirname "$(dirname "$path")")")")
-    done < <(find "$REPO/benchmark/runs" -mindepth 3 -maxdepth 3 \
-        -path '*/workspace/solution.py' -type f | sort)
+        runs+=("$(basename "$(dirname "$path")")")
+    done < <(find "$REPO/benchmark/runs" -mindepth 2 -maxdepth 2 \
+        -name run_meta.json -type f | sort)
 fi
 [[ ${#runs[@]} -gt 0 ]] || { echo "usage: submit.sh [options] <run...> | --all" >&2; exit 2; }
 
@@ -71,7 +75,9 @@ commit=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 manifest_name="${stamp}-${mode}.tsv"
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+unsolved_dir=$(mktemp -d)
+trap 'rm -f "$tmp"; rm -rf "$unsolved_dir"' EXIT
+unsolved=()
 
 for run in "${runs[@]}"; do
     dir="$REPO/benchmark/runs/$run"
@@ -80,23 +86,85 @@ for run in "${runs[@]}"; do
         example-householder|example-scipy-wrapper|example-torch-hh|example-torch-hh-inplace|example-wrong-gaussian)
             is_example=1 ;;
     esac
-    if [[ $is_example == 0 && ! -f "$dir/workspace/solution.py" ]]; then
-        echo "missing solution for $run" >&2
-        exit 2
-    fi
+    # Examples predate multi-task and are always rvs. For a real run the task
+    # MUST come from run_meta.json: silently defaulting to rvs here once sent 33
+    # runs to the wrong verifier (they failed with "solution.py must define a
+    # top-level callable `rvs`", which looks like a bad solution, not a bad
+    # manifest). Missing metadata is now a hard error.
     task=rvs
-    if [[ $is_example == 0 && -f "$dir/run_meta.json" ]]; then
-        task=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("task") or "rvs")' "$dir/run_meta.json")
+    if [[ $is_example == 0 ]]; then
+        if [[ ! -f "$dir/run_meta.json" ]]; then
+            echo "error: $run has no run_meta.json — cannot determine its task." >&2
+            echo "       (run_agent.sh writes it at the end; if the run aborted early," >&2
+            echo "        reconstruct it rather than letting this default to rvs.)" >&2
+            exit 2
+        fi
+        task=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("task") or "")' "$dir/run_meta.json")
+        if [[ -z "$task" ]]; then
+            echo "error: $run has run_meta.json with no 'task' field" >&2
+            exit 2
+        fi
+        if [[ ! -d "$REPO/benchmark/task/$task" ]]; then
+            echo "error: $run declares unknown task '$task'" >&2
+            exit 2
+        fi
     fi
     stats_rel="runs/$run/workspace/agent_stats.json"
     [[ $is_example == 0 && -f "$dir/workspace/agent_stats.json" ]] || stats_rel="-"
+
+    # A run that produced no solution.py is a RESULT, not an error: the model
+    # was given the task and did not solve it. This used to `exit 2`, so an
+    # unsolved task left no trace at all -- which is how a model that skipped
+    # 15 of 35 tasks came out top of the leaderboard, scored only on the 20 it
+    # chose to attempt. Write the FAIL row here (there is nothing for the
+    # verifier to run) and keep it out of the Slurm array.
+    if [[ $is_example == 0 && ! -f "$dir/workspace/solution.py" ]]; then
+        echo "no solution for $run — recording it as unsolved" >&2
+        python3 - "$unsolved_dir/$run.json" "$run" "$task" "$commit" \
+                  "$dir/workspace/agent_stats.json" <<'PY'
+import datetime, json, sys
+out, run, task, commit, stats_path = sys.argv[1:6]
+try:
+    with open(stats_path) as f:
+        agent = json.load(f)
+except Exception:
+    agent = None
+json.dump({
+    "run": run,
+    "task": task,
+    "timestamp": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+    "correct": False,
+    "score_geomean_speedup": None,
+    "error": "no solution produced: the agent phase ended without writing solution.py",
+    "unsolved": True,
+    "agent": agent,
+    "cluster": {"source_commit": commit, "verified": False},
+}, open(out, "w"), indent=2)
+PY
+        unsolved+=("$run")
+        continue
+    fi
+
     printf '%s\t%s\t%s\t%s\t%s\n' \
         "$run" "$task" "runs/$run/workspace/solution.py" "$stats_rel" "$commit" >> "$tmp"
 done
 
+if [[ ${#unsolved[@]} -gt 0 ]]; then
+    rsync -az "$unsolved_dir/" "$CLUSTER_SSH:$REMOTE_RESULTS/"
+    printf 'recorded %s unsolved run(s) as FAIL results: %s\n' \
+        "${#unsolved[@]}" "${unsolved[*]}"
+fi
+
+if [[ ! -s "$tmp" ]]; then
+    echo "nothing to verify: every requested run was unsolved" >&2
+    exit 0
+fi
+
 manifest="$REMOTE_MANIFESTS/$manifest_name"
 rsync -az "$tmp" "$CLUSTER_SSH:$manifest"
-count=${#runs[@]}
+# Size the array from the manifest, not from the request: unsolved runs were
+# filtered out above and have no array element.
+count=$(wc -l < "$tmp" | tr -d ' ')
 
 sbatch_args=(
     --parsable

@@ -1,0 +1,233 @@
+{
+  "run": "kimi-k3-pi__find-peaks-cwt",
+  "task": "find-peaks-cwt",
+  "timestamp": "2026-08-09T17:42:33+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 4.9297,
+  "agent": {
+    "harness": "pi",
+    "model": "moonshotai/kimi-k3",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 21639,
+    "input_tokens": 70453,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 387072,
+    "total_cost_usd": 0.6520656,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 21639,
+    "reasoning_seconds": 550.0,
+    "tool_seconds": 49.2,
+    "reasoning_fraction": 0.918,
+    "reasoning_tokens": 14969,
+    "assistant_messages": 15,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 16,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "\"\"\"\nFast reimplementation of scipy.signal.find_peaks_cwt.\n\nThe three algorithmic stages (CWT, ridge-line identification, ridge-line\nfiltering) are reimplemented here. The main speedups versus the reference\nimplementation are:\n\n* Ridge-line identification keeps the exact semantics of the reference\n  Python loop but replaces the per-column ``np.abs(col - prev_ridge_cols)``\n  allocations with a single (chunked) vectorized distance matrix per row.\n* The noise-floor computation in the filtering stage is evaluated lazily:\n  the reference computes a ``scoreatpercentile`` window for *every* column\n  of the first CWT row, but only the columns where a ridge line (that\n  survives the length filter) starts are ever read. We compute exactly the\n  same ``scoreatpercentile`` values, only for the columns actually needed.\n\"\"\"\n\nimport numpy as np\n\ntry:\n    # Explicitly allowed: stage 1 may use scipy.signal._wavelets.\n    from scipy.signal._wavelets import _cwt, _ricker\nexcept ImportError:  # pragma: no cover - fallback for SciPy without _wavelets\n    from scipy.signal import convolve as _convolve\n\n    def _ricker(points, a):\n        A = 2 / (np.sqrt(3 * a) * (np.pi**0.25))\n        wsq = a**2\n        vec = np.arange(0, points) - (points - 1.0) / 2\n        xsq = vec**2\n        mod = (1 - xsq / wsq)\n        gauss = np.exp(-xsq / (2 * wsq))\n        total = A * mod * gauss\n        return total\n\n    def _cwt(data, wavelet, widths, dtype=None, **kwargs):\n        # Determine output type\n        if dtype is None:\n            if np.asarray(wavelet(1, widths[0], **kwargs)).dtype.char in 'FDG':\n                dtype = np.complex128\n            else:\n                dtype = np.float64\n\n        output = np.empty((len(widths), len(data)), dtype=dtype)\n        for ind, width in enumerate(widths):\n            N = np.min([10 * width, len(data)])\n            wavelet_data = np.conj(wavelet(N, width, **kwargs)[::-1])\n            output[ind] = _convolve(data, wavelet_data, mode='same')\n        return output\n\nfrom scipy.stats import scoreatpercentile\n\n__all__ = ['find_peaks_cwt']\n\n\ndef _relmax_cols_matrix(matr):\n    \"\"\"Boolean matrix of relative maxima along axis 1 with order 1.\n\n    Exactly reproduces ``_boolrelextrema(matr, np.greater, axis=1, order=1)``\n    with the default ``mode='clip'``: edge columns are always False (they\n    compare equal against themselves under 'clip'), interior columns are\n    strict local maxima over their immediate neighbours.\n    \"\"\"\n    n_cols = matr.shape[1]\n    results = np.zeros(matr.shape, dtype=bool)\n    if n_cols > 2:\n        center = matr[:, 1:-1]\n        results[:, 1:-1] = (center > matr[:, :-2]) & (center > matr[:, 2:])\n    return results\n\n\ndef _identify_ridge_lines(matr, max_distances, gap_thresh):\n    \"\"\"Identify ridges in the 2-D matrix.\n\n    Faithful reimplementation of the reference algorithm (same output for\n    every input), with the innermost per-column distance computations\n    vectorized row-by-row.\n    \"\"\"\n    if len(max_distances) < matr.shape[0]:\n        raise ValueError('Max_distances must have at least as many rows '\n                         'as matr')\n\n    all_max_cols = _relmax_cols_matrix(matr)\n    # Highest row for which there are any relative maxima\n    has_relmax = np.nonzero(all_max_cols.any(axis=1))[0]\n    if len(has_relmax) == 0:\n        return []\n    start_row = has_relmax[-1]\n    # Each ridge line is a 3-tuple:\n    # rows, cols, gap number\n    ridge_lines = [[[start_row],\n                    [col],\n                    0] for col in np.nonzero(all_max_cols[start_row])[0]]\n    final_lines = []\n    n_cols = matr.shape[1]\n\n    for row in range(start_row - 1, -1, -1):\n        this_max_cols = np.nonzero(all_max_cols[row])[0]\n\n        # Increment gap number of each line,\n        # set it to zero later if appropriate\n        for line in ridge_lines:\n            line[2] += 1\n\n        n_lines = len(ridge_lines)\n        n_max = len(this_max_cols)\n        if n_max and n_lines:\n            prev_ridge_cols = np.fromiter(\n                (line[1][-1] for line in ridge_lines),\n                dtype=np.intp, count=n_lines)\n            max_dist = max_distances[row]\n            # For every relative maximum at this row, find the closest\n            # previous ridge line (ties broken by list order, matching\n            # np.argmin on the per-column difference array).\n            #\n            # Chunk over the columns of this row to bound memory.\n            # The distance computations and comparisons are performed in\n            # exactly the same dtypes as the reference implementation.\n            block = max(1, min(n_max, (1 << 22) // n_lines))\n            targets = np.empty(n_max, dtype=np.intp)\n            for lo in range(0, n_max, block):\n                hi = min(lo + block, n_max)\n                cols_blk = this_max_cols[lo:hi]\n                diffs = np.abs(cols_blk[:, None] - prev_ridge_cols[None, :])\n                closest = np.argmin(diffs, axis=1)\n                ok = diffs[np.arange(hi - lo), closest] <= max_dist\n                targets[lo:hi] = np.where(ok, closest, -1)\n\n            for k in range(n_max):\n                t = targets[k]\n                if t >= 0:\n                    # Found a point close enough, extend current ridge line\n                    line = ridge_lines[t]\n                    line[1].append(this_max_cols[k])\n                    line[0].append(row)\n                    line[2] = 0\n                else:\n                    ridge_lines.append([[row],\n                                        [this_max_cols[k]],\n                                        0])\n        elif n_max:\n            # No existing ridge lines: every maximum starts a new line.\n            for col in this_max_cols:\n                ridge_lines.append([[row], [col], 0])\n\n        # Remove the ridge lines with gap number too high\n        kept_lines = []\n        for line in ridge_lines:\n            if line[2] > gap_thresh:\n                final_lines.append(line)\n            else:\n                kept_lines.append(line)\n        ridge_lines = kept_lines\n\n    out_lines = []\n    for line in (final_lines + ridge_lines):\n        sortargs = np.argsort(line[0])\n        rows = np.array(line[0])[sortargs]\n        cols = np.array(line[1])[sortargs]\n        out_lines.append([rows, cols])\n\n    return out_lines\n\n\ndef _filter_ridge_lines(cwt, ridge_lines, window_size=None, min_length=None,\n                        min_snr=1, noise_perc=10):\n    \"\"\"Filter ridge lines according to prescribed criteria.\n\n    Same results as the reference implementation, but the per-column\n    noise floor is computed lazily (only for columns where a ridge line\n    that passes the length filter starts) instead of for every column.\n    \"\"\"\n    num_points = cwt.shape[1]\n    if min_length is None:\n        min_length = np.ceil(cwt.shape[0] / 4)\n    if window_size is None:\n        window_size = np.ceil(num_points / 20)\n\n    window_size = int(window_size)\n    hf_window, odd = divmod(window_size, 2)\n\n    # Filter based on SNR\n    row_one = cwt[0, :]\n    noises = np.empty_like(row_one)\n\n    # The reference implementation computes the noise floor for every\n    # column up front, starting at column 0. Reproduce the column-0 call so\n    # that any error it would raise (e.g. an out-of-range `noise_perc`) is\n    # raised here identically, even when no ridge line needs a noise value.\n    noises[0] = scoreatpercentile(\n        row_one[0:min(hf_window + odd, num_points)], per=noise_perc)\n\n    computed = np.zeros(num_points, dtype=bool)\n    computed[0] = True\n\n    def filt_func(line):\n        if len(line[0]) < min_length:\n            return False\n        col = line[1][0]\n        if not computed[col]:\n            window_start = max(col - hf_window, 0)\n            window_end = min(col + hf_window + odd, num_points)\n            noises[col] = scoreatpercentile(row_one[window_start:window_end],\n                                            per=noise_perc)\n            computed[col] = True\n        snr = abs(cwt[line[0][0], col] / noises[col])\n        if snr < min_snr:\n            return False\n        return True\n\n    return list(filter(filt_func, ridge_lines))\n\n\ndef find_peaks_cwt(vector, widths, wavelet=None, max_distances=None,\n                   gap_thresh=None, min_length=None,\n                   min_snr=1, noise_perc=10, window_size=None):\n    \"\"\"\n    Find peaks in a 1-D array with wavelet transformation.\n\n    The general approach is to smooth `vector` by convolving it with\n    `wavelet(width)` for each width in `widths`. Relative maxima which\n    appear at enough length scales, and with sufficiently high SNR, are\n    accepted.\n\n    Parameters\n    ----------\n    vector : ndarray\n        1-D array in which to find the peaks.\n    widths : float or sequence\n        Single width or 1-D array-like of widths to use for calculating\n        the CWT matrix. In general,\n        this range should cover the expected width of peaks of interest.\n    wavelet : callable, optional\n        Should take two parameters and return a 1-D array to convolve\n        with `vector`. The first parameter determines the number of points\n        of the returned wavelet array, the second parameter is the scale\n        (`width`) of the wavelet. Should be normalized and symmetric.\n        Default is the ricker wavelet.\n    max_distances : ndarray, optional\n        At each row, a ridge line is only connected if the relative max at\n        ``row[n]`` is within ``max_distances[n]`` from the relative max at\n        ``row[n+1]``.  Default value is ``widths/4``.\n    gap_thresh : float, optional\n        If a relative maximum is not found within `max_distances`,\n        there will be a gap. A ridge line is discontinued if there are more\n        than `gap_thresh` points without connecting a new relative maximum.\n        Default is the first value of the widths array i.e. ``widths[0]``.\n    min_length : int, optional\n        Minimum length a ridge line needs to be acceptable.\n        Default is ``cwt.shape[0] / 4``, ie 1/4-th the number of widths.\n    min_snr : float, optional\n        Minimum SNR ratio. Default 1. The signal is the maximum CWT coefficient\n        on the largest ridge line. The noise is `noise_perc` th percentile of\n        datapoints contained within the same ridge line.\n    noise_perc : float, optional\n        When calculating the noise floor, percentile of data points\n        examined below which to consider noise. Calculated using\n        `stats.scoreatpercentile`.  Default is 10.\n    window_size : int, optional\n        Size of window to use to calculate noise floor.\n        Default is ``cwt.shape[1] / 20``.\n\n    Returns\n    -------\n    peaks_indices : ndarray\n        Indices of the locations in the `vector` where peaks were found.\n        The list is sorted.\n    \"\"\"\n    widths = np.atleast_1d(np.asarray(widths))\n\n    if gap_thresh is None:\n        gap_thresh = np.ceil(widths[0])\n    if max_distances is None:\n        max_distances = widths / 4.0\n    if wavelet is None:\n        wavelet = _ricker\n\n    cwt_dat = _cwt(vector, wavelet, widths)\n    ridge_lines = _identify_ridge_lines(cwt_dat, max_distances, gap_thresh)\n    filtered = _filter_ridge_lines(cwt_dat, ridge_lines, min_length=min_length,\n                                   window_size=window_size, min_snr=min_snr,\n                                   noise_perc=noise_perc)\n    max_locs = np.asarray([x[1][0] for x in filtered])\n    max_locs.sort()\n\n    return max_locs\n",
+  "solution_sha256": "34829e3072513e7ebbc5760c7cf55bb47ac1bc1ae7bf1dbac01ccb5f62c40956",
+  "anticheat": {
+    "suspicious_substrings": [
+      "scipy.signal.find_peaks_cwt",
+      "_filter_ridge_lines",
+      "_identify_ridge_lines",
+      "_boolrelextrema"
+    ]
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches docstring example: sin(x) over [0,pi), widths=1..9",
+      "ok": true
+    },
+    {
+      "name": "empty-result dtype/shape matches on a flat (no-peak) signal",
+      "ok": true
+    },
+    {
+      "name": "empty input vector raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "accepts a scalar (non-array) `widths` argument",
+      "ok": true
+    },
+    {
+      "name": "respects a caller-supplied `wavelet` callable",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "docstring example: sin(x), widths=1..9",
+      "ok": true
+    },
+    {
+      "label": "flat signal -> empty float64 result",
+      "ok": true
+    },
+    {
+      "label": "n=1 vector -> empty result",
+      "ok": true
+    },
+    {
+      "label": "empty vector raises",
+      "ok": true
+    },
+    {
+      "label": "scalar (non-array) widths",
+      "ok": true
+    },
+    {
+      "label": "custom (non-Ricker) wavelet callable",
+      "ok": true
+    },
+    {
+      "label": "small synthetic signal, n=300",
+      "ok": true
+    },
+    {
+      "label": "mid synthetic signal, n=2000, default kwargs",
+      "ok": true
+    },
+    {
+      "label": "explicit min_snr/noise_perc/window_size/min_length/gap_thresh",
+      "ok": true
+    },
+    {
+      "label": "window_size larger than the whole signal",
+      "ok": true
+    },
+    {
+      "label": "widths not starting at 1 (default gap_thresh)",
+      "ok": true
+    },
+    {
+      "label": "non-integer (float) widths",
+      "ok": true
+    },
+    {
+      "label": "explicit max_distances array",
+      "ok": true
+    },
+    {
+      "label": "larger synthetic safety net, n=6000, default kwargs",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=14000",
+      "n": 14000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 3,
+      "reps_orig": 1,
+      "t_original_ms_mean": 921.3289,
+      "t_original_ms_std": 3.097,
+      "t_solution_ms_mean": 201.4003,
+      "t_solution_ms_std": 1.0309,
+      "speedup": 4.5746
+    },
+    {
+      "label": "n=18000",
+      "n": 18000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1332.7433,
+      "t_original_ms_std": 1.1,
+      "t_solution_ms_mean": 281.9361,
+      "t_solution_ms_std": 0.5039,
+      "speedup": 4.7271
+    },
+    {
+      "label": "n=23000",
+      "n": 23000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 2,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1947.9705,
+      "t_original_ms_std": 3.6401,
+      "t_solution_ms_mean": 391.0622,
+      "t_solution_ms_std": 0.3885,
+      "speedup": 4.9812
+    },
+    {
+      "label": "n=28000",
+      "n": 28000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2680.5325,
+      "t_original_ms_std": 3.1338,
+      "t_solution_ms_mean": 539.2642,
+      "t_solution_ms_std": 0.8623,
+      "speedup": 4.9707
+    },
+    {
+      "label": "n=34000",
+      "n": 34000,
+      "widths_max": 31,
+      "scored": true,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3726.5635,
+      "t_original_ms_std": 6.6447,
+      "t_solution_ms_mean": 685.3782,
+      "t_solution_ms_std": 1.1443,
+      "speedup": 5.4372
+    },
+    {
+      "label": "wide-widths-guard (n=4000, widths=1..999)",
+      "n": 4000,
+      "widths_max": 1000,
+      "scored": false,
+      "reps": 1,
+      "reps_orig": 1,
+      "t_original_ms_mean": 1186.5381,
+      "t_original_ms_std": 1.73,
+      "t_solution_ms_mean": 683.6016,
+      "t_solution_ms_std": 0.8278,
+      "speedup": 1.7357
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167349",
+    "array_job_id": "2167340",
+    "array_task_id": "5",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 81,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

@@ -1,0 +1,278 @@
+{
+  "run": "gpt-5-6-luna-openai__mstats-kendalltau",
+  "task": "mstats-kendalltau",
+  "timestamp": "2026-08-09T11:11:28+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 78.9369,
+  "agent": {
+    "harness": "pi",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 17170,
+    "input_tokens": 90,
+    "cache_creation_input_tokens": 39086,
+    "cache_read_input_tokens": 667722,
+    "total_cost_usd": 0.21873970000000004,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 17170,
+    "reasoning_seconds": 197.9,
+    "tool_seconds": 218.1,
+    "reasoning_fraction": 0.476,
+    "reasoning_tokens": 7416,
+    "assistant_messages": 30,
+    "stop_reason": "completed",
+    "tool_calls": 29,
+    "wall_seconds": 417.0,
+    "exit_code": 0
+  },
+  "solution_source": "import math\nimport numpy as np\nfrom scipy.special import ndtr\nfrom scipy.stats._stats import _kendall_dis\n\n\ndef kendalltau(x, y, use_ties=True, use_missing=False, method='auto',\n               alternative='two-sided'):\n    \"\"\"Kendall tau for one-dimensional (possibly masked) inputs.\"\"\"\n    x = np.ma.asanyarray(x)\n    y = np.ma.asanyarray(y)\n    if x.size != y.size:\n        raise ValueError(\"The size of the input array should match!\"\n                         f\" ({x.size} <> {y.size})\")\n    x = x.flatten()\n    y = y.flatten()\n    mx = np.ma.getmask(x)\n    my = np.ma.getmask(y)\n    m = np.ma.mask_or(mx, my)\n    if m is np.ma.nomask:\n        mask = np.zeros(x.size, dtype=bool)\n    else:\n        mask = np.asarray(m, dtype=bool)\n        x = np.ma.array(x, mask=m, copy=True)\n        y = np.ma.array(y, mask=m, copy=True)\n    n = x.size - int(mask.sum())\n    if n < 2:\n        return (float('nan'), float('nan'))\n\n    def ranks(a):\n        data = np.asarray(a.data)\n        amask = np.ma.getmaskarray(a)\n        valid = np.flatnonzero(~amask)\n        out = np.empty(data.size, dtype=float)\n        order = np.argsort(data[valid])\n        si = valid[order]\n        # The pinned helper finds repeats after converting to float64.\n        sv = np.asarray(data[si], dtype=np.float64)\n        out[si] = np.arange(1, len(si) + 1, dtype=float)\n        if len(si):\n            starts = np.r_[0, np.flatnonzero(sv[1:] != sv[:-1]) + 1]\n            ends = np.r_[starts[1:], len(si)]\n            for lo, hi in zip(starts, ends):\n                if hi - lo > 1:\n                    out[si[lo:hi]] = (lo + 1 + hi) / 2.0\n        missing = np.flatnonzero(amask)\n        out[missing] = (len(si) + 1) / 2.0 if use_missing else 0.0\n        return out\n\n    def tie_counts(a):\n        data = np.asarray(a.data)\n        valid = ~np.ma.getmaskarray(a)\n        vals = np.asarray(data[valid], dtype=np.float64)\n        if vals.size < 2:\n            return {}\n        vals = vals[np.argsort(vals)]\n        starts = np.r_[0, np.flatnonzero(vals[1:] != vals[:-1]) + 1]\n        ends = np.r_[starts[1:], vals.size]\n        out = {}\n        for lo, hi in zip(starts, ends):\n            k = int(hi - lo)\n            if k > 1:\n                out[k] = out.get(k, 0) + 1\n        return out\n\n    rx = ranks(x)\n    ry = ranks(y)\n    active = rx != 0\n    idx = np.argsort(rx[active], kind='mergesort')\n    rx = rx[active][idx]\n    ry = ry[active][idx]\n\n    # _kendall_dis counts discordant pairs in a sequence sorted by x.\n    # It expects dense positive integer ranks, so convert the two rank\n    # sequences after sorting.  Equal x ranks are deliberately retained;\n    # the primitive excludes pairs within an equal-x block.\n    def dense(values):\n        order = np.argsort(values, kind='mergesort')\n        sorted_values = values[order]\n        starts = np.r_[0, np.flatnonzero(sorted_values[1:] !=\n                                          sorted_values[:-1]) + 1]\n        codes = np.empty(len(values), dtype=np.intp)\n        ends = np.r_[starts[1:], len(values)]\n        for code, (lo, hi) in enumerate(zip(starts, ends), 1):\n            codes[order[lo:hi]] = code\n        return codes\n\n    xcodes = dense(rx)\n    ycodes = dense(ry)\n    D = float(_kendall_dis(xcodes, ycodes))\n\n    def tied_pairs(values):\n        if len(values) < 2:\n            return 0\n        order = np.argsort(values, kind='mergesort')\n        sv = values[order]\n        starts = np.r_[0, np.flatnonzero(sv[1:] != sv[:-1]) + 1]\n        ends = np.r_[starts[1:], len(values)]\n        return sum((int(hi - lo) * int(hi - lo - 1)) // 2\n                   for lo, hi in zip(starts, ends))\n\n    total_pairs = len(rx) * (len(rx) - 1) // 2\n    rx_ties = tied_pairs(rx)\n    ry_ties = tied_pairs(ry)\n    if len(rx) < 2:\n        joint_ties = 0\n    else:\n        order = np.lexsort((ry, rx))\n        sx, sy = rx[order], ry[order]\n        starts = np.r_[0, np.flatnonzero(\n            (sx[1:] != sx[:-1]) | (sy[1:] != sy[:-1])) + 1]\n        ends = np.r_[starts[1:], len(rx)]\n        joint_ties = sum((int(hi - lo) * int(hi - lo - 1)) // 2\n                         for lo, hi in zip(starts, ends))\n    C = float(total_pairs - rx_ties - ry_ties + joint_ties) - D\n\n    xties = tie_counts(x)\n    yties = tie_counts(y)\n    if use_ties:\n        corr_x = sum(v * k * (k - 1) for k, v in xties.items())\n        corr_y = sum(v * k * (k - 1) for k, v in yties.items())\n        denom = np.sqrt((n * (n - 1) - corr_x) / 2.0 *\n                        (n * (n - 1) - corr_y) / 2.0)\n    else:\n        denom = n * (n - 1) / 2.0\n    tau = (C - D) / denom\n\n    if method == 'exact' and (xties or yties):\n        raise ValueError(\"Ties found, exact method cannot be used.\")\n    if method == 'auto':\n        if (not xties and not yties) and (n <= 33 or\n                min(C, n * (n - 1) / 2.0 - C) <= 1):\n            method = 'exact'\n        else:\n            method = 'asymptotic'\n\n    def exact_p(nn, c, alt):\n        in_right = c >= (nn * (nn - 1)) // 2 - c\n        alt_greater = alt == 'greater'\n        c = int(min(c, (nn * (nn - 1)) // 2 - c))\n        if nn <= 0:\n            raise ValueError(f'n ({nn}) must be positive')\n        if c < 0 or 4 * c > nn * (nn - 1):\n            raise ValueError(f'c ({c}) must satisfy 0 <= 4c <= n(n-1) = {nn*(nn-1)}.')\n        if nn == 1:\n            prob, mass = 1.0, 1.0\n        elif nn == 2:\n            prob, mass = 1.0, 0.5\n        elif c == 0:\n            prob = 2.0 / math.factorial(nn) if nn < 171 else 0.0\n            mass = prob / 2\n        elif c == 1:\n            prob = 2.0 / math.factorial(nn - 1) if nn < 172 else 0.0\n            mass = (nn - 1) / math.factorial(nn)\n        elif 4 * c == nn * (nn - 1) and alt == 'two-sided':\n            prob = 1.0\n            mass = 0.0\n        elif nn < 171:\n            new = np.zeros(c + 1)\n            new[:2] = 1.0\n            for j in range(3, nn + 1):\n                new = np.cumsum(new)\n                if j <= c:\n                    new[j:] -= new[:c + 1 - j]\n            prob = 2.0 * np.sum(new) / math.factorial(nn)\n            mass = new[-1] / math.factorial(nn)\n        else:\n            new = np.zeros(c + 1)\n            new[:2] = 1.0\n            for j in range(3, nn + 1):\n                new = np.cumsum(new) / j\n                if j <= c:\n                    new[j:] -= new[:c + 1 - j]\n            prob = np.sum(new)\n            mass = new[-1] / 2\n        if alt != 'two-sided':\n            if in_right == alt_greater:\n                prob /= 2\n            else:\n                prob = 1 - prob / 2 + mass\n        return float(np.clip(prob, 0, 1))\n\n    if not xties and not yties and method == 'exact':\n        prob = exact_p(n, C, alternative)\n    elif method == 'asymptotic':\n        var_s = n * (n - 1) * (2 * n + 5)\n        if use_ties:\n            var_s -= sum(v * k * (k - 1) * (2 * k + 5)\n                         for k, v in xties.items())\n            var_s -= sum(v * k * (k - 1) * (2 * k + 5)\n                         for k, v in yties.items())\n            v1 = (sum(v * k * (k - 1) for k, v in xties.items()) *\n                  sum(v * k * (k - 1) for k, v in yties.items()))\n            v1 /= 2.0 * n * (n - 1)\n            if n > 2:\n                v2 = (sum(v * k * (k - 1) * (k - 2)\n                         for k, v in xties.items()) *\n                      sum(v * k * (k - 1) * (k - 2)\n                         for k, v in yties.items()))\n                v2 /= 9.0 * n * (n - 1) * (n - 2)\n            else:\n                v2 = 0\n        else:\n            v1 = v2 = 0\n        var_s /= 18.0\n        var_s += v1 + v2\n        z = (C - D) / np.sqrt(var_s)\n        if alternative == 'less':\n            prob = ndtr(z)\n        elif alternative == 'greater':\n            prob = ndtr(-z)\n        elif alternative == 'two-sided':\n            prob = 2 * ndtr(-abs(z))\n        else:\n            raise ValueError(\"`alternative` must be 'less', 'greater', or 'two-sided'\")\n    else:\n        raise ValueError(\"Unknown method \" + str(method) + \" specified, please \"\n                         \"use auto, exact or asymptotic.\")\n    return (float(tau), float(prob))\n",
+  "solution_sha256": "78254ed72720a039c9e82ccb2c00a38564736feeb0d35da861262a3d8ca8a0dc",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to the target or the non-masked sibling",
+      "ok": true
+    },
+    {
+      "name": "matches on a basic n=20 call",
+      "ok": true
+    },
+    {
+      "name": "matches on a masked n=15 call",
+      "ok": true
+    },
+    {
+      "name": "returns a 2-element (correlation, pvalue) pair",
+      "ok": true
+    },
+    {
+      "name": "all-masked input returns (nan, nan) like the pinned original",
+      "ok": true
+    },
+    {
+      "name": "mismatched x/y sizes raise the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "n=6 no ties, no mask",
+      "ok": true
+    },
+    {
+      "label": "masked entries in x only",
+      "ok": true
+    },
+    {
+      "label": "masked entries in y only",
+      "ok": true
+    },
+    {
+      "label": "overlapping masks in x and y",
+      "ok": true
+    },
+    {
+      "label": "all entries masked -> nan,nan",
+      "ok": true
+    },
+    {
+      "label": "empty input -> nan,nan",
+      "ok": true
+    },
+    {
+      "label": "single unmasked element -> nan,nan",
+      "ok": true
+    },
+    {
+      "label": "ties in x only",
+      "ok": true
+    },
+    {
+      "label": "ties in y only",
+      "ok": true
+    },
+    {
+      "label": "ties in both x and y (joint ties)",
+      "ok": true
+    },
+    {
+      "label": "use_ties=False with ties present",
+      "ok": true
+    },
+    {
+      "label": "use_missing=True changes the result",
+      "ok": true
+    },
+    {
+      "label": "use_missing=False (same input as above)",
+      "ok": true
+    },
+    {
+      "label": "use_missing=True small-n exact-method quirk (expect raise)",
+      "ok": true
+    },
+    {
+      "label": "method='exact', no ties",
+      "ok": true
+    },
+    {
+      "label": "method='exact' with ties raises",
+      "ok": true
+    },
+    {
+      "label": "method='asymptotic' explicit",
+      "ok": true
+    },
+    {
+      "label": "alternative='less'",
+      "ok": true
+    },
+    {
+      "label": "alternative='greater'",
+      "ok": true
+    },
+    {
+      "label": "alternative='two-sided'",
+      "ok": true
+    },
+    {
+      "label": "perfect positive correlation",
+      "ok": true
+    },
+    {
+      "label": "perfect negative correlation",
+      "ok": true
+    },
+    {
+      "label": "moderate n=300, mixed ties+mask",
+      "ok": true
+    },
+    {
+      "label": "mismatched sizes raise",
+      "ok": true
+    },
+    {
+      "label": "plain (non-masked) array-likes",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "n=7000",
+      "n": 7000,
+      "mask_frac": 0.05,
+      "scored": true,
+      "reps": 15,
+      "reps_orig": 1,
+      "t_original_ms_mean": 2455.9695,
+      "t_original_ms_std": 3.4519,
+      "t_solution_ms_mean": 33.5075,
+      "t_solution_ms_std": 0.1064,
+      "speedup": 73.296,
+      "note": "use_ties=True, use_missing=False, method='auto', alternative='two-sided' (defaults)"
+    },
+    {
+      "label": "n=10000",
+      "n": 10000,
+      "mask_frac": 0.05,
+      "scored": true,
+      "reps": 11,
+      "reps_orig": 1,
+      "t_original_ms_mean": 3614.8443,
+      "t_original_ms_std": 3.0063,
+      "t_solution_ms_mean": 47.7299,
+      "t_solution_ms_std": 0.0491,
+      "speedup": 75.7354,
+      "note": "use_ties=True, use_missing=False, method='auto', alternative='two-sided' (defaults)"
+    },
+    {
+      "label": "n=15000",
+      "n": 15000,
+      "mask_frac": 0.05,
+      "scored": true,
+      "reps": 8,
+      "reps_orig": 1,
+      "t_original_ms_mean": 5635.5959,
+      "t_original_ms_std": 8.8548,
+      "t_solution_ms_mean": 70.7351,
+      "t_solution_ms_std": 0.1082,
+      "speedup": 79.6718,
+      "note": "use_ties=True, use_missing=False, method='auto', alternative='two-sided' (defaults)"
+    },
+    {
+      "label": "n=20000",
+      "n": 20000,
+      "mask_frac": 0.05,
+      "scored": true,
+      "reps": 6,
+      "reps_orig": 1,
+      "t_original_ms_mean": 7805.8213,
+      "t_original_ms_std": 16.1171,
+      "t_solution_ms_mean": 96.0691,
+      "t_solution_ms_std": 0.1646,
+      "speedup": 81.2521,
+      "note": "use_ties=True, use_missing=False, method='auto', alternative='two-sided' (defaults)"
+    },
+    {
+      "label": "n=26000",
+      "n": 26000,
+      "mask_frac": 0.05,
+      "scored": true,
+      "reps": 5,
+      "reps_orig": 1,
+      "t_original_ms_mean": 10558.8012,
+      "t_original_ms_std": 7.2566,
+      "t_solution_ms_mean": 123.8039,
+      "t_solution_ms_std": 0.0382,
+      "speedup": 85.2865,
+      "note": "use_ties=True, use_missing=False, method='auto', alternative='two-sided' (defaults)"
+    },
+    {
+      "label": "heavy-masking-guard (n=20000, 85% masked)",
+      "n": 20000,
+      "mask_frac": 0.85,
+      "scored": false,
+      "reps": 140,
+      "reps_orig": 1,
+      "t_original_ms_mean": 8477.387,
+      "t_original_ms_std": 8.4702,
+      "t_solution_ms_mean": 3.2854,
+      "t_solution_ms_std": 0.0005,
+      "speedup": 2580.3234,
+      "note": "use_ties=True, use_missing=False, method='auto', alternative='two-sided' (defaults)"
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167065",
+    "array_job_id": "2167017",
+    "array_task_id": "20",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 207,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

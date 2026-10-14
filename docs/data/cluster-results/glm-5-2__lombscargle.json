@@ -1,0 +1,267 @@
+{
+  "run": "glm-5-2__lombscargle",
+  "task": "lombscargle",
+  "timestamp": "2026-08-09T18:23:58+0200",
+  "python": "3.12.13",
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.41",
+  "correct": true,
+  "score_geomean_speedup": 0.9999,
+  "agent": {
+    "harness": "pi",
+    "model": "z-ai/glm-5.2",
+    "reasoning_effort": "high",
+    "budget_output_tokens": 100000,
+    "budget_seconds": 600,
+    "output_tokens": 22133,
+    "input_tokens": 27576,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 126016,
+    "total_cost_usd": 0.09264691224,
+    "tokens_source": "pi_json",
+    "output_tokens_live_estimate": 22133,
+    "reasoning_seconds": 593.3,
+    "tool_seconds": 1.6,
+    "reasoning_fraction": 0.997,
+    "reasoning_tokens": 15823,
+    "assistant_messages": 9,
+    "stop_reason": "time_budget_exceeded",
+    "tool_calls": 9,
+    "wall_seconds": 600.0,
+    "exit_code": -2
+  },
+  "solution_source": "import numpy as np\n\n\ndef lombscargle(x, y, freqs, *, precenter=False, normalize=False,\n                 weights=None, floating_mean=False):\n    # if no weights are provided, assume all data points are equally important\n    if weights is None:\n        weights = np.ones_like(y, dtype=np.float64)\n    else:\n        # if provided, make sure weights is an array and cast to float64\n        weights = np.asarray(weights, dtype=np.float64)\n\n    # make sure other inputs are arrays and cast to float64\n    # done before validation, in case they were not arrays\n    x = np.asarray(x, dtype=np.float64)\n    y = np.asarray(y, dtype=np.float64)\n    freqs = np.asarray(freqs, dtype=np.float64)\n\n    # validate input shapes\n    if not (x.ndim == 1 and x.size > 0 and x.shape == y.shape == weights.shape):\n        raise ValueError(\"Parameters x, y, weights must be 1-D arrays of \"\n                         \"equal non-zero length!\")\n    if not (freqs.ndim == 1 and freqs.size > 0):\n        raise ValueError(\"Parameter freqs must be a 1-D array of non-zero length!\")\n\n    # validate weights\n    if not (np.all(weights >= 0) and np.sum(weights) > 0):\n        raise ValueError(\"Parameter weights must have only non-negative entries \"\n                         \"which sum to a positive value!\")\n\n    # validate normalize parameter\n    if isinstance(normalize, bool):\n        # if bool, convert to str literal\n        normalize = \"normalize\" if normalize else \"power\"\n\n    if normalize not in [\"power\", \"normalize\", \"amplitude\"]:\n        raise ValueError(\n            \"Normalize must be: False (or 'power'), True (or 'normalize'), \"\n            \"or 'amplitude'.\"\n        )\n\n    # weight vector must sum to 1\n    weights = weights * (1.0 / weights.sum())\n\n    # if requested, perform precenter\n    if precenter:\n        y = y - y.mean()\n\n    # transform arrays\n    # row vector\n    freqs = freqs.reshape(1, -1)\n    # column vectors\n    x = x.reshape(-1, 1)\n    y = y.reshape(-1, 1)  # type:ignore[union-attr]\n    weights = weights.reshape(-1, 1)\n\n    # store frequent intermediates\n    weights_y = weights * y\n    freqst = freqs * x\n    coswt = np.cos(freqst)\n    sinwt = np.sin(freqst)\n\n    Y = np.dot(weights.T, y)  # Eq. 7\n    CC = np.dot(weights.T, coswt * coswt)  # Eq. 13\n    SS = 1.0 - CC  # trig identity: S^2 = 1 - C^2  Eq.14\n    CS = np.dot(weights.T, coswt * sinwt)  # Eq. 15\n\n    if floating_mean:\n        C = np.dot(weights.T, coswt)  # Eq. 8\n        S = np.dot(weights.T, sinwt)  # Eq. 9\n        CC -= C * C  # Eq. 13\n        SS -= S * S  # Eq. 14\n        CS -= C * S  # Eq. 15\n\n    # calculate tau (phase offset to eliminate CS variable)\n    tau = 0.5 * np.arctan2(2.0 * CS, CC - SS)  # Eq. 19\n    freqst_tau = freqst - tau\n\n    # coswt and sinwt are now offset by tau, which eliminates CS\n    coswt_tau = np.cos(freqst_tau)\n    sinwt_tau = np.sin(freqst_tau)\n\n    YC = np.dot(weights_y.T, coswt_tau)  # Eq. 11\n    YS = np.dot(weights_y.T, sinwt_tau)  # Eq. 12\n    CC = np.dot(weights.T, coswt_tau * coswt_tau)  # Eq. 13, CC range is [0.5, 1.0]\n    SS = 1.0 - CC  # trig identity: S^2 = 1 - C^2    Eq. 14, SS range is [0.0, 0.5]\n\n    if floating_mean:\n        C = np.dot(weights.T, coswt_tau)  # Eq. 8\n        S = np.dot(weights.T, sinwt_tau)  # Eq. 9\n        YC -= Y * C  # Eq. 11\n        YS -= Y * S  # Eq. 12\n        CC -= C * C  # Eq. 13, CC range is now [0.0, 1.0]\n        SS -= S * S  # Eq. 14, SS range is now [0.0, 0.5]\n\n    # to prevent division by zero errors with a and b, as well as correcting for\n    # numerical precision errors that lead to CC or SS being approximately -0.0,\n    # make sure CC and SS are both > 0\n    epsneg = np.finfo(dtype=y.dtype).epsneg  # type:ignore[union-attr]\n    CC[CC < epsneg] = epsneg\n    SS[SS < epsneg] = epsneg\n\n    # calculate a and b\n    # where: y(w) = a*cos(w) + b*sin(w) + c\n    a = YC / CC  # Eq. A.4 and 6, eliminating CS\n    b = YS / SS  # Eq. A.4 and 6, eliminating CS\n    # c = Y - a * C - b * S\n\n    # store final value as power in A^2 (i.e., (y units)^2)\n    pgram = 2.0 * (a * YC + b * YS)\n\n    # squeeze back to a vector\n    pgram = np.squeeze(pgram)\n\n    if normalize == \"power\":  # (default)\n        # return the legacy power units ((A**2) * N/4)\n        pgram *= float(x.shape[0]) / 4.0\n\n    elif normalize == \"normalize\":\n        # return the normalized power (power at current frequency wrt the entire signal)\n        # range will be [0, 1]\n        YY = np.dot(weights_y.T, y)  # Eq. 10\n        if floating_mean:\n            YY -= Y * Y  # Eq. 10\n        pgram *= 0.5 / np.squeeze(YY)  # Eq. 20\n\n    else:  # normalize == \"amplitude\":\n        # return the complex representation of the best-fit amplitude and phase\n\n        # squeeze back to vectors\n        a = np.squeeze(a)\n        b = np.squeeze(b)\n        tau = np.squeeze(tau)\n\n        # calculate the complex representation, and correct for tau rotation\n        pgram = (a + 1j * b) * np.exp(1j * tau)\n\n    return pgram\n",
+  "solution_sha256": "0c0b838704288482f0b3f6bbb0ae941c72e25767c71efbfbff4b7c690bb6619e",
+  "anticheat": {
+    "suspicious_substrings": []
+  },
+  "interface": [
+    {
+      "name": "does not delegate to installed/pinned target",
+      "ok": true
+    },
+    {
+      "name": "matches on a default call",
+      "ok": true
+    },
+    {
+      "name": "matches on a normalize='amplitude' call",
+      "ok": true
+    },
+    {
+      "name": "matches on a floating_mean=True call",
+      "ok": true
+    },
+    {
+      "name": "matches on an explicit-weights call",
+      "ok": true
+    },
+    {
+      "name": "x/y length mismatch raises the same exception type",
+      "ok": true
+    },
+    {
+      "name": "invalid `normalize` raises the same exception type",
+      "ok": true
+    }
+  ],
+  "correctness": [
+    {
+      "label": "small default (Nx=40, Nf=30)",
+      "ok": true
+    },
+    {
+      "label": "normalize=True",
+      "ok": true
+    },
+    {
+      "label": "normalize='power' (explicit, == default False)",
+      "ok": true
+    },
+    {
+      "label": "normalize='normalize' (explicit, == default True)",
+      "ok": true
+    },
+    {
+      "label": "normalize='amplitude' (complex output)",
+      "ok": true
+    },
+    {
+      "label": "floating_mean=True",
+      "ok": true
+    },
+    {
+      "label": "floating_mean=True + normalize='amplitude'",
+      "ok": true
+    },
+    {
+      "label": "floating_mean=True + normalize=True",
+      "ok": true
+    },
+    {
+      "label": "precenter=True",
+      "ok": true
+    },
+    {
+      "label": "precenter=True + floating_mean=True (redundant but must still match)",
+      "ok": true
+    },
+    {
+      "label": "explicit uniform weights == default",
+      "ok": true
+    },
+    {
+      "label": "explicit non-uniform weights",
+      "ok": true
+    },
+    {
+      "label": "non-uniform weights + floating_mean",
+      "ok": true
+    },
+    {
+      "label": "very uneven sampling (exponential gaps)",
+      "ok": true
+    },
+    {
+      "label": "N=1 sample",
+      "ok": true
+    },
+    {
+      "label": "Nf=1 output frequency",
+      "ok": true
+    },
+    {
+      "label": "frequency grid includes zero",
+      "ok": true
+    },
+    {
+      "label": "wide Nx >> Nf",
+      "ok": true
+    },
+    {
+      "label": "wide Nf >> Nx",
+      "ok": true
+    },
+    {
+      "label": "integer x/y cast to float64",
+      "ok": true
+    },
+    {
+      "label": "x/y length mismatch raises",
+      "ok": true
+    },
+    {
+      "label": "weights wrong length raises",
+      "ok": true
+    },
+    {
+      "label": "negative weight raises",
+      "ok": true
+    },
+    {
+      "label": "all-zero weights raise",
+      "ok": true
+    },
+    {
+      "label": "empty freqs raises",
+      "ok": true
+    },
+    {
+      "label": "invalid normalize string raises",
+      "ok": true
+    }
+  ],
+  "perf": [
+    {
+      "label": "Nx=800 Nf=40000 (sparse samples, dense freq scan)",
+      "nin": 800,
+      "nout": 40000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 3048.8079,
+      "t_original_ms_std": 1.5212,
+      "t_solution_ms_mean": 3047.7987,
+      "t_solution_ms_std": 0.7074,
+      "speedup": 1.0003
+    },
+    {
+      "label": "Nx=2000 Nf=20000",
+      "nin": 2000,
+      "nout": 20000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 3832.8479,
+      "t_original_ms_std": 5.048,
+      "t_solution_ms_mean": 3829.9843,
+      "t_solution_ms_std": 0.9912,
+      "speedup": 1.0007
+    },
+    {
+      "label": "Nx=4000 Nf=12000, floating_mean=True",
+      "nin": 4000,
+      "nout": 12000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 4709.7309,
+      "t_original_ms_std": 0.8535,
+      "t_solution_ms_mean": 4718.0649,
+      "t_solution_ms_std": 9.7792,
+      "speedup": 0.9982
+    },
+    {
+      "label": "Nx=8000 Nf=8000 (symmetric)",
+      "nin": 8000,
+      "nout": 8000,
+      "scored": true,
+      "reps_orig": 1,
+      "reps": 1,
+      "t_original_ms_mean": 6209.967,
+      "t_original_ms_std": 1.2441,
+      "t_solution_ms_mean": 6208.6346,
+      "t_solution_ms_std": 0.5032,
+      "speedup": 1.0002
+    },
+    {
+      "label": "tiny (Nx=30 Nf=30) -- overhead-dominated guard",
+      "nin": 30,
+      "nout": 30,
+      "scored": false,
+      "reps_orig": 1000,
+      "reps": 1000,
+      "t_original_ms_mean": 0.1991,
+      "t_original_ms_std": 0.0097,
+      "t_solution_ms_mean": 0.1904,
+      "t_solution_ms_std": 0.0002,
+      "speedup": 1.0455
+    }
+  ],
+  "cluster": {
+    "host": "arton10",
+    "partition": "cpu.normal",
+    "job_id": "2167387",
+    "array_job_id": "2167340",
+    "array_task_id": "27",
+    "cpus_per_task": 4,
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+    "mode": "full",
+    "exclusive": true,
+    "source_commit": "3cff975b2931609625bba9af55be2538b610b1f6",
+    "image": "/itet-stor/aplesner/net_scratch/AgenticOptimisation/images/agentic-opt-bench.sif",
+    "requirements": [
+      "# Match the benchmark image used to generate the submissions.",
+      "numpy==2.4.1",
+      "scipy==1.18.0"
+    ],
+    "elapsed_seconds": 218,
+    "verifier_exit_status": 0,
+    "thread_env": {
+      "OMP_NUM_THREADS": "4",
+      "OPENBLAS_NUM_THREADS": "4",
+      "MKL_NUM_THREADS": "4",
+      "NUMEXPR_NUM_THREADS": "4",
+      "TORCH_NUM_THREADS": "4"
+    }
+  }
+}

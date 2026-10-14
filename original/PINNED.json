@@ -1,0 +1,214 @@
+{
+ "cluster_hierarchy_impl.py": {
+  "lines": 4232,
+  "package": "scipy.cluster.hierarchy",
+  "scipy_version": "1.18.0",
+  "sha256": "6986ff08adfe21080e97ac40ef8c0be421b4d584ba9f91de71d271b6f5c5c873",
+  "upstream": "scipy/cluster/hierarchy/_hierarchy_impl.py"
+ },
+ "cluster_vq_impl.py": {
+  "lines": 777,
+  "package": "scipy.cluster.vq",
+  "scipy_version": "1.18.0",
+  "sha256": "e08fed5fba73b8da54797fa67b5291640a11da80d2a13b425df375b225771e44",
+  "upstream": "scipy/cluster/vq/_vq_impl.py"
+ },
+ "integrate_quad_vec.py": {
+  "lines": 666,
+  "package": "scipy.integrate",
+  "scipy_version": "1.18.0",
+  "sha256": "c269429420b7de42d83c4533b01c0f8e32d2a0fc6099d76370060a1ba118ef8f",
+  "upstream": "scipy/integrate/_quad_vec.py"
+ },
+ "interpolate_bary_rational.py": {
+  "lines": 752,
+  "package": "scipy.interpolate",
+  "scipy_version": "1.18.0",
+  "sha256": "7d4cffe85836beec002e2889431370739620b78e47641b751dfaa3239c34c8ac",
+  "upstream": "scipy/interpolate/_bary_rational.py",
+  "note": "Added 2026-08-06 for the floater-hormann task. BUILD_SPEC named interpolate_polyint.py as the pin, but FloaterHormannInterpolator (and its _compute_weights bottleneck) lives in _bary_rational.py, which was not among the original 28 pins -- interpolate_polyint.py only mentions the class name in a docstring. Pinned via inspect.getsource against the installed scipy 1.18.0 and verified to exec standalone (load_original_module_attr) with weights matching the installed class bit-for-bit."
+ },
+ "interpolate_bsplines.py": {
+  "lines": 2835,
+  "package": "scipy.interpolate",
+  "scipy_version": "1.18.0",
+  "sha256": "b099333d1dc57d0d4ad5300c04cd2767350048cac2b9dee464e40ab469510caa",
+  "upstream": "scipy/interpolate/_bsplines.py"
+ },
+ "interpolate_fitpack_impl.py": {
+  "lines": 828,
+  "package": "scipy.interpolate",
+  "scipy_version": "1.18.0",
+  "sha256": "2deabef1ab47a8e6a2be8ae41c8d6009678b11d352fef5d37ca5d385f13662d8",
+  "upstream": "scipy/interpolate/_fitpack_impl.py"
+ },
+ "interpolate_polyint.py": {
+  "lines": 1051,
+  "package": "scipy.interpolate",
+  "scipy_version": "1.18.0",
+  "sha256": "5219d30d9bac0c9bfd99d23b878fcf4859105ef7ebb893458564c2d517995cbe",
+  "upstream": "scipy/interpolate/_polyint.py"
+ },
+ "io_arffread.py": {
+  "lines": 893,
+  "package": "scipy.io.arff",
+  "scipy_version": "1.18.0",
+  "sha256": "e146416605af0146340f2a0cbe3e866f0315727e987f3040b090d5f0861e9004",
+  "upstream": "scipy/io/arff/_arffread.py"
+ },
+ "mstats_basic.py": {
+  "lines": 3833,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "d60db37f8d927227d131df4b9e50d401a0dac2a56157cccda16d777a63a043df",
+  "upstream": "scipy/stats/_mstats_basic.py"
+ },
+ "multivariate.py": {
+  "lines": 8054,
+  "package": "scipy.stats",
+  "scipy_version": "(pinned earlier)",
+  "sha256": "9c4073ff8ed8d46628552431a0928be062d1e1c89203c2d7d0cbb17d5a7c202c",
+  "upstream": "scipy/stats/_multivariate.py"
+ },
+ "ndimage_measurements.py": {
+  "lines": 1689,
+  "package": "scipy.ndimage",
+  "scipy_version": "1.18.0",
+  "sha256": "d4eb2602839bc629d31dfd5ba08a386388c4675909b3ae430313134e34135911",
+  "upstream": "scipy/ndimage/_measurements.py"
+ },
+ "signal_ltisys.py": {
+  "lines": 3851,
+  "package": "scipy.signal",
+  "scipy_version": "1.18.0",
+  "sha256": "8c6618089f5f7e669b3d34da9a4ed9de2f14319fb84f92faacdb8b93c247201b",
+  "upstream": "scipy/signal/_ltisys.py"
+ },
+ "signal_peak_finding.py": {
+  "lines": 1307,
+  "package": "scipy.signal",
+  "scipy_version": "1.18.0",
+  "sha256": "7d654ee88d3dd7becced3cfd614ef84f838ff71320d412727116552ebd112163",
+  "upstream": "scipy/signal/_peak_finding.py"
+ },
+ "signal_short_time_fft.py": {
+  "lines": 2291,
+  "package": "scipy.signal",
+  "scipy_version": "1.18.0",
+  "sha256": "1ea01ed64588608bcfa6df2e070d5f0053f8137fac27dfa7248cc6909422d4dc",
+  "upstream": "scipy/signal/_short_time_fft.py"
+ },
+ "signal_spectral_py.py": {
+  "lines": 2489,
+  "package": "scipy.signal",
+  "scipy_version": "1.18.0",
+  "sha256": "3ddaf3d8e659ec93a85fb399468278d3f0e27f2ddffc8aa1475d20fb1784648a",
+  "upstream": "scipy/signal/_spectral_py.py"
+ },
+ "signaltools.py": {
+  "lines": 5369,
+  "package": "scipy.signal",
+  "scipy_version": "1.18.0",
+  "sha256": "ae162c8d1c43ee90fae826ab9f9232425bf66042b84d97fcd808b270d9309a51",
+  "upstream": "scipy/signal/_signaltools.py"
+ },
+ "sparse_expm_multiply.py": {
+  "lines": 816,
+  "package": "scipy.sparse.linalg",
+  "scipy_version": "1.18.0",
+  "sha256": "425c6425d78cbf4939269b75e0bae47df0b18f4829f453bcbea690864032e7a2",
+  "upstream": "scipy/sparse/linalg/_expm_multiply.py"
+ },
+ "sparse_matfuncs.py": {
+  "lines": 939,
+  "package": "scipy.sparse.linalg",
+  "scipy_version": "1.18.0",
+  "sha256": "8dff4e45624a31118ec73b45a28902710426469d697baa24985c1b7f7de56563",
+  "upstream": "scipy/sparse/linalg/_matfuncs.py"
+ },
+ "spatial_kdtree.py": {
+  "lines": 1021,
+  "package": "scipy.spatial",
+  "scipy_version": "1.18.0",
+  "sha256": "29ae9b729cd7be5993efdc76e577cbbe450d4e7e967e628fd862295f03c3e789",
+  "upstream": "scipy/spatial/_kdtree.py"
+ },
+ "spatial_spherical_voronoi.py": {
+  "lines": 339,
+  "package": "scipy.spatial",
+  "scipy_version": "1.18.0",
+  "sha256": "d1359339a92feddf02ce9ee2838c74517ff7c44d8a8f202e60f93b502dbf6a25",
+  "upstream": "scipy/spatial/_spherical_voronoi.py"
+ },
+ "special_basic.py": {
+  "lines": 3504,
+  "package": "scipy.special",
+  "scipy_version": "1.18.0",
+  "sha256": "d4a366b8a610659b9b6896a2256b5193c8f63853b4625f7a131ea16301b85ca5",
+  "upstream": "scipy/special/_basic.py"
+ },
+ "special_matrices.py": {
+  "lines": 1313,
+  "package": "scipy.linalg",
+  "scipy_version": "1.18.0",
+  "sha256": "69fb44f859d31f9d0a18a7d4a02634cd5de636690f305b26d1dad9720c3bde5f",
+  "upstream": "scipy/linalg/_special_matrices.py"
+ },
+ "stats_correlation.py": {
+  "lines": 731,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "aa1c03cdd329d7d200f7a842476c5fd6d4e213946acbf1cc2856321df6abe9f2",
+  "upstream": "scipy/stats/_correlation.py",
+  "note": "Added 2026-08-06 for the theilslopes task. BUILD_SPEC named stats_py.py as the pin, but theilslopes/siegelslopes/_robust_slopes live in _correlation.py (a file introduced by a scipy 1.18 reorganization; stats_py.py only mentions theilslopes in 'See Also' docstrings). Not among the original 28 pins. Pinned via direct copy of the installed scipy 1.18.0 file and verified to exec standalone (load_original_module_attr); it has no relative imports (all its scipy imports are absolute, e.g. `from scipy.stats._stats_py import ...`), so __package__ mangling is not even required, though it is set for consistency."
+ },
+ "stats_continuous_distns.py": {
+  "lines": 12628,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "d401e2c8b627ce88c8d627b15fc6103bcea58784d4ce9150588f54d491cb1a89",
+  "upstream": "scipy/stats/_continuous_distns.py"
+ },
+ "stats_discrete_distns.py": {
+  "lines": 2105,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "1f6f84d259fc03524dcf2fa67604de1f658edc9314adf0f5a6880ee44829f2f3",
+  "upstream": "scipy/stats/_discrete_distns.py"
+ },
+ "stats_distn_infrastructure.py": {
+  "lines": 4274,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "7e77b0a64d61b925a762acc4824f277abdd544d80ca3a16dd142175cc9a4f92d",
+  "upstream": "scipy/stats/_distn_infrastructure.py"
+ },
+ "stats_hypotests.py": {
+  "lines": 2201,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "dd8520a88d5dc6d59dfca0c8b077f068dde674af1917272c6e6b5356a63e9161",
+  "upstream": "scipy/stats/_hypotests.py"
+ },
+ "stats_morestats.py": {
+  "lines": 5086,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "8a933e5fef233ed33e2aef5cc82403faa25849c6f157907f82add9323767e53f",
+  "upstream": "scipy/stats/_morestats.py"
+ },
+ "stats_py.py": {
+  "lines": 11250,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "bfd5ab202427ec19ad39a7d985b8fe3a5b283718ae1adec0bd8fc42f605e5988",
+  "upstream": "scipy/stats/_stats_py.py"
+ },
+ "stats_resampling.py": {
+  "lines": 2425,
+  "package": "scipy.stats",
+  "scipy_version": "1.18.0",
+  "sha256": "c32c8d5207d9c3ad54247bea9c19afc9afbf303fe60ca922ae86014fa5d04fdd",
+  "upstream": "scipy/stats/_resampling.py"
+ }
+}
