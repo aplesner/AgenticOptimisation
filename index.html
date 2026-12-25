@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgenticOptimisation · SciPy leaderboard</title>
+<meta name="description" content="Explore verified sampler speedups for 27 coding-agent submissions and how missing tasks affect the 35-task SciPy comparison.">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#171c32;background:#fafaf7;font:15px/1.5 system-ui,sans-serif;--ink:#171c32;--muted:#596277;--line:#dde0e5;--blue:#503bcd}
+main,header,footer{max-width:1160px;margin:auto;padding:0 28px}
+header,footer,.tools,.stats,nav,.hero{display:flex;align-items:center;gap:14px}
+header{height:74px;border-bottom:1px solid var(--line);font-size:14px}header strong{letter-spacing:-.6px;font-size:17px}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:4px}header a:last-child,.tools a{margin-left:auto}
+.logo{background:var(--blue);border-radius:8px;padding:5px;width:33px;height:33px}a:hover{color:#1c1280}
+.hero{position:relative;justify-content:space-between;padding:42px 0 34px}
+h1,h2,p{margin:0}h1{font-size:clamp(38px,5vw,62px);letter-spacing:-.065em;line-height:1.04;margin:12px 0 16px}
+h2{font-size:25px;letter-spacing:-.045em;margin-bottom:8px}
+p{color:var(--muted);max-width:70ch}.hero p{font-size:17px;max-width:54ch}
+.eyebrow,th,.small,.stats label{font:600 11px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}.eyebrow{color:var(--blue)}
+#art{width:32%;max-height:210px}
+nav{gap:26px;border-bottom:1px solid var(--line);margin-bottom:20px}
+button,input,select{font:inherit;color:inherit;cursor:pointer}button{border:0;background:none;padding:0}nav button{padding:10px 0 14px;color:var(--muted);font-weight:600;border-bottom:3px solid transparent}
+nav [aria-pressed=true]{color:var(--blue);border-color:var(--blue)}
+.stats{background:#191c39;border-radius:14px;padding:22px 4px;color:white;gap:0}
+.stats div{flex:1;padding:0 3%;border-right:1px solid #40425b}.stats div:last-child{border:0}.stats label{display:block;color:#cbcde5;font-size:11px}
+.stats strong{font-size:30px;letter-spacing:-.04em;font-weight:600}.stats div:first-child strong{color:#b4faac}
+.tools{margin:23px 0 14px;font-size:14px;flex-wrap:wrap}
+select,input{border:1px solid #ccd0d9;background:white;border-radius:8px;padding:9px 12px;min-width:0}input{cursor:text;width:192px}
+.box{background:white;border:1px solid var(--line);border-radius:13px;overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:14px 15px;border-bottom:1px solid #e6e8ed}
+th{background:#f2f3f6}th button{font:inherit;text-transform:inherit;letter-spacing:inherit}th button:hover{color:var(--blue)}
+tr:last-child td{border-bottom:0}td{font-size:14px}
+th:nth-child(2),td:nth-child(2),#wide th:first-child,#wide td:first-child{text-align:left}
+#board td:first-child{color:var(--muted);width:5%}
+#board td:nth-child(2){font-weight:600}
+#board td:nth-child(4){width:34%}
+.row{cursor:pointer}.row:hover,.row:focus-within,.open{background:#f6f5ff}
+.tag{font-size:12px;background:#f0f1f5;border-radius:6px;padding:4px 8px;color:#444d63}
+.plus{display:inline-block;width:20px;color:var(--blue);text-align:left}
+.track{width:calc(100% - 78px);height:8px;background:#eeedf6;position:relative;display:inline-block;border-radius:3px;margin-right:10px}
+.track i{display:block;height:100%;background:#745ee2;border-radius:3px}
+.track:after{content:'';position:absolute;left:24.8%;height:16px;top:-4px;border-left:2px solid #20243c}
+.speed{display:inline-block;width:64px;color:#352799}.fail{color:#aa3937}
+.detail td{background:#f6f5ff;text-align:left!important;white-space:normal;padding:18px 22px}
+.detail p{margin-bottom:10px}.grid{display:grid;grid-template-columns:repeat(11,1fr);gap:4px;margin:12px 0}
+.grid div{text-align:center;background:white;border:1px solid var(--line);padding:7px 2px;border-radius:6px;color:var(--ink)}.grid small{display:block;color:var(--muted)}
+.note{font-size:13px;color:var(--muted);margin:14px 0 22px}
+article{margin:24px 0;padding:24px;border:1px solid var(--line);background:white;border-radius:12px}article p+p{margin-top:12px}
+footer{padding-top:24px;padding-bottom:38px;border-top:1px solid var(--line);font-size:13px;flex-wrap:wrap;color:var(--muted)}
+#wide td:nth-child(2),#wide th:nth-child(2){text-align:right}
+#wide select{max-width:100%}#wide p{max-width:85ch}
+@media(max-width:760px){header,main,footer{padding-left:16px;padding-right:16px}header{gap:8px;font-size:12px}header strong{font-size:15px}.hero{padding:30px 0}#art{display:none}.stats{flex-wrap:wrap;padding:6px}.stats div{flex:0 0 50%;padding:10px}.stats div:nth-child(2){border:0}.stats strong{font-size:24px}.stats label{font-size:10px}.tools{gap:8px}.tools input{width:100%}nav{gap:20px;font-size:14px}.tools a{margin-left:0}th,td{padding:12px 8px}#board th:nth-child(n+5),#board td:nth-child(n+5),#board th:nth-child(3),#board td:nth-child(3),.track{display:none}.grid{grid-template-columns:repeat(3,1fr)}.tag{display:none}.speed{width:auto}.detail td{padding:14px}article{padding:16px}#board td:nth-child(2){white-space:normal}#board td:nth-child(2) button{text-align:left}#board td:nth-child(4){width:20%}.row button:after{content:attr(data-effort);display:block;color:var(--muted);font-size:12px;margin-left:20px;font-weight:400}}
+</style></head>
+<body>
+<header><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19L10 5h4l8 14M6 19l6-10 6 10" stroke="white" fill="none" stroke-width="2.5"/></svg><strong>AgenticOptimisation</strong><a href="https://github.com/aplesner/AgenticOptimisation/tree/46f8c39b7ecb722928b03c5f774051991beaf628">Repository ↗</a></header>
+<main>
+<div class="hero"><div><div class="eyebrow">Scientific Python · CPU benchmark</div>
+<h1>Agent leaderboard</h1>
+<p>How much faster can a coding agent make SciPy’s von Mises–Fisher sampler in ten minutes while preserving its distribution?</p></div>
+<svg id="art" viewBox="0 0 320 210" role="img" aria-label="Illustration of directional samples on a sphere"></svg></div>
+<nav aria-label="Results"><button data-view="sampler" aria-pressed="true">Sampler</button><button data-view="wide" aria-pressed="false">Wide35 gaps</button><button data-view="methods" aria-pressed="false">Method</button></nav>
+<section id="sampler">
+<div class="stats"><div><label>Best speedup</label><strong>11.415×</strong></div><div><label>Passed checks</label><strong>24 / 27</strong></div><div><label>Handwritten</label><strong>2.831×</strong></div><div><label>Beat handwritten</label><strong>13 / 24</strong></div></div>
+<div class="tools"><input type="search" id="search" aria-label="Search models" placeholder="Search models"><select id="effort" aria-label="Reasoning effort"><option value="">All efforts</option><option>high</option><option>low</option><option>default</option><option>provider-default</option></select>
+<select id="status" aria-label="Correctness"><option value="">All results</option><option>Passed</option><option>Failed</option></select><span id="count" aria-live="polite"></span><a id="download" download="sampler-results.csv">Download CSV ↓</a></div>
+<div class="box"><table id="board" aria-label="Archived sampler results"><thead><tr><th>#</th><th><button data-sort="name">Model ↕</button></th><th>Effort</th><th><button data-sort="score">Speedup ↓</button></th><th><button data-sort="cost">Cost ↕</button></th><th><button data-sort="tokens">Tokens ↕</button></th><th><button data-sort="seconds">Time ↕</button></th></tr></thead><tbody id="results"></tbody></table></div>
+<p class="note">Select a model for per-dimension results. Bars show speed relative to SciPy. The vertical tick marks the handwritten baseline. Ranks stay fixed when filtering. Failed submissions have no speed score.</p>
+</section>
+<section id="wide" hidden>
+<h2>How much could 37 gaps change?</h2>
+<p>Of 105 expected task slots, 68 have records. Six gaps have timeout reports, one has a harness error and 30 lack an explanation. Explore possible outcomes across 35 tasks per model.</p>
+<div class="tools"><label for="scenario">Vary</label><select id="scenario"><option value="A">None · all gaps use stock</option><option value="U">30 unexplained slots</option><option value="H" selected>30 unexplained + 1 harness error</option><option value="T">All 37, including 6 reported timeouts</option></select></div>
+<div class="box"><table aria-label="Wide35 sensitivity"><thead><tr><th>Model</th><th>Free</th><th>Valid / 35</th><th>Wins / 35</th><th>Speed range</th></tr></thead><tbody id="ranges"></tbody></table></div>
+<article><h2 id="finding"></h2><p id="interpretation"></p><p>Dominance requires at least as many valid results, at least as many wins (≥1.10× stock) and at least as much geometric speed, with one strict improvement. A higher speed alone can hide a loss of coverage.</p></article>
+<p>These are sensitivity bounds, not measured rankings. We hold 65 reported passes fixed and use 1× with no credit for two failures, one recorded error and fixed gaps. Each free slot can receive fallback or a valid 0.1–10,000× result. Without those illustrative limits, speed for any model with a free slot could approach zero or grow without bound. Endpoints in different columns need not occur together.</p><br>
+</section>
+<section id="methods" hidden>
+<article><h2>One routine, eleven dimensions</h2><p>Agents received SciPy source, 600 seconds and a 100,000 output-token cap. The archived sampler run used one exclusive CPU node with four bound cores per verifier. The geometric mean gives equal weight to throughput ratios across dimensions 2 through 2048 at concentration 100. Batch sizes were calibrated separately for fast candidates.</p><p>All six interface checks and 31 distribution cases had to pass for a valid score. Two-sample Kolmogorov–Smirnov tests compared projections onto the mean and two random directions. Passing these tests cannot prove equality of distributions.</p></article>
+<article><h2>What changes the result?</h2><p>13 of the 24 passing submissions beat the handwritten Householder implementation. Removing dimension 2 reduces that to 11. Removing dimension 3 reduces it to 10. The SciPy wrapper measured 1.000×. A deliberately incorrect Gaussian control failed.</p><p>Reported speed includes parallelism. The archive cannot separate algorithmic and threading gains or estimate variation across machines. Peak memory is omitted because the archived high-water measurements showed zero growth on both sides. Costs are recorded API spend in USD, tokens are output tokens and time is agent wall time. A dash means unavailable.</p></article>
+</section>
+<noscript>Interactive results need JavaScript. <a href="https://github.com/aplesner/AgenticOptimisation/blob/46f8c39/docs/tables/leaderboard.md">Read the table on GitHub</a>.</noscript>
+</main><footer><span>Archive · 46f8c39</span><a id="manifest">Result manifest ↗</a><a id="blog">Benchmark report ↗</a></footer>
+<script>
+const {rows,scenarios}={"rows":[{"name":"Claude Fable 5","effort":"high","score":11.415,"harness":"pi","cost":1.58721,"tokens":20531,"seconds":600.0,"file":"claude-fable-5-pi.json","dims":[2.809,3.556,3.686,4.413,5.369,6.947,10.607,18.552,32.323,63.014,176.542],"failures":[0,0]},{"name":"GPT-5.6 Sol","effort":"high","score":4.672,"harness":"pi","cost":1.156278,"tokens":27274,"seconds":600.0,"file":"gpt-5-6-sol-pi.json","dims":[1.044,1.996,1.659,1.798,2.143,2.783,4.122,6.96,12.7,24.528,69.91],"failures":[0,0]},{"name":"GPT-5.6 Terra","effort":"high","score":4.486,"harness":"pi","cost":0.45454,"tokens":20998,"seconds":600.0,"file":"gpt-5-6-terra-pi.json","dims":[1.014,1.719,1.538,1.722,2.085,2.758,4.093,6.927,12.659,22.296,69.633],"failures":[0,0]},{"name":"GPT-5.6 Sol","effort":"low","score":3.922,"harness":"pi","cost":0.213656,"tokens":3027,"seconds":90.4,"file":"gpt-5-6-sol-low.json","dims":[1.0,0.884,1.229,1.471,1.813,2.377,3.82,6.616,12.179,23.675,67.222],"failures":[0,0]},{"name":"Claude Fable 5","effort":"low","score":3.901,"harness":"pi","cost":1.569815,"tokens":15985,"seconds":600.0,"file":"claude-fable-5-low.json","dims":[1.044,1.388,1.231,1.461,1.779,2.349,3.451,5.982,11.068,21.426,59.773],"failures":[0,0]},{"name":"GPT-5.6 Terra","effort":"low","score":3.786,"harness":"pi","cost":0.07772949999999999,"tokens":2492,"seconds":41.9,"file":"gpt-5-6-terra-low.json","dims":[1.0,1.113,1.239,1.531,1.89,2.259,3.356,5.821,9.957,21.352,61.188],"failures":[0,0]},{"name":"Gemini 3.5 Flash","effort":"high","score":3.783,"harness":"pi","cost":1.5074863499999995,"tokens":59155,"seconds":591.7,"file":"gemini-3-5-flash-pi.json","dims":[1.0,1.031,1.092,1.236,1.487,2.627,3.801,6.47,11.673,22.704,64.146],"failures":[0,0]},{"name":"Claude Sonnet 5","effort":"default","score":3.637,"harness":"Unrecorded","cost":null,"tokens":1558,"seconds":600.7,"file":"sonnet-5-100k.json","dims":[0.999,1.208,1.256,1.459,1.769,2.228,3.209,5.613,9.921,17.187,55.057],"failures":[0,0]},{"name":"Gemini 3.1 Pro","effort":"low","score":3.363,"harness":"pi","cost":1.2255266,"tokens":16137,"seconds":323.5,"file":"gemini-3-1-pro-low.json","dims":[1.0,0.929,1.122,1.332,1.632,2.106,3.089,5.218,9.593,17.302,48.794],"failures":[0,0]},{"name":"Gemini 3.1 Pro","effort":"high","score":3.263,"harness":"pi","cost":0.4831616000000001,"tokens":21025,"seconds":600.0,"file":"gemini-3-1-pro-pi.json","dims":[1.043,1.608,1.331,1.546,1.818,2.296,3.126,4.885,6.991,11.132,26.052],"failures":[0,0]},{"name":"Claude Sonnet 5","effort":"high","score":3.116,"harness":"pi","cost":0.23297900000000002,"tokens":11239,"seconds":600.0,"file":"claude-sonnet-5-pi.json","dims":[1.002,1.025,1.112,1.251,1.49,1.855,2.664,4.447,8.135,15.802,44.775],"failures":[0,0]},{"name":"Claude Opus 4.8","effort":"low","score":2.952,"harness":"pi","cost":0.5212282500000001,"tokens":9794,"seconds":343.7,"file":"opus-4-8-low.json","dims":[1.0,0.884,1.041,1.176,1.394,1.754,2.561,4.239,7.853,15.196,43.248],"failures":[0,0]},{"name":"Gemini 3.5 Flash","effort":"low","score":2.884,"harness":"pi","cost":0.614112,"tokens":25482,"seconds":197.8,"file":"gemini-3-5-flash-low.json","dims":[1.042,1.033,1.031,1.146,1.35,1.656,2.394,3.986,7.299,14.194,40.884],"failures":[0,0]},{"name":"Claude Sonnet 4.6","effort":"high","score":2.827,"harness":"pi","cost":0.97877775,"tokens":36381,"seconds":600.0,"file":"claude-sonnet-4-6-pi.json","dims":[1.002,0.961,0.912,1.064,1.285,1.661,2.436,4.116,7.565,14.678,41.457],"failures":[0,0]},{"name":"Nemotron 3 Ultra","effort":"high","score":2.82,"harness":"pi","cost":0.23843070000000002,"tokens":25262,"seconds":600.0,"file":"nemotron-pi.json","dims":[0.999,0.918,1.092,1.17,1.322,1.638,2.34,4.005,7.082,13.755,38.79],"failures":[0,0]},{"name":"Qwen 3.6 35B-A3B","effort":"high","score":2.815,"harness":"pi","cost":0.13259054000000003,"tokens":23816,"seconds":600.0,"file":"qwen3-6-pi.json","dims":[1.001,1.076,0.991,1.099,1.28,1.618,2.33,3.987,7.144,13.875,39.267],"failures":[0,0]},{"name":"GPT-5.6 Luna","effort":"high","score":2.814,"harness":"pi","cost":0.15494760000000002,"tokens":16897,"seconds":254.3,"file":"gpt-5-6-luna-pi.json","dims":[1.044,0.913,1.073,1.13,1.302,1.631,2.274,3.92,7.194,14.014,39.752],"failures":[0,0]},{"name":"Claude Opus 4.8","effort":"high","score":2.803,"harness":"pi","cost":0.8498320000000001,"tokens":15783,"seconds":600.0,"file":"claude-opus-4-8-pi.json","dims":[0.999,0.983,1.035,1.136,1.315,1.614,2.298,3.948,7.055,13.681,39.134],"failures":[0,0]},{"name":"Qwen 3.6 35B-A3B","effort":"provider-default","score":2.599,"harness":"cline","cost":null,"tokens":4695,"seconds":600.0,"file":"qwen3-6-cline.json","dims":[1.001,0.932,0.926,1.073,1.226,1.493,2.118,3.65,6.414,12.399,35.096],"failures":[0,0]},{"name":"Claude Sonnet 4.6","effort":"low","score":2.59,"harness":"pi","cost":0.3194701500000001,"tokens":10133,"seconds":374.6,"file":"sonnet-4-6-low.json","dims":[1.0,0.936,0.864,0.987,1.166,1.497,2.162,3.636,6.698,12.998,36.825],"failures":[0,0]},{"name":"Qwen 3.6 35B-A3B","effort":"low","score":2.536,"harness":"pi","cost":0.19030376,"tokens":33156,"seconds":600.0,"file":"qwen3-6-low.json","dims":[0.999,0.769,0.918,1.017,1.192,1.476,2.138,3.54,6.514,12.599,35.652],"failures":[0,0]},{"name":"GLM-5.2","effort":"high","score":2.493,"harness":"pi","cost":0.0754962568,"tokens":20808,"seconds":600.0,"file":"glm-5-2.json","dims":[0.466,0.863,0.99,1.088,1.246,1.537,2.182,3.771,6.649,13.452,37.866],"failures":[0,0]},{"name":"Claude Haiku 4.5","effort":"high","score":2.044,"harness":"pi","cost":0.5703179500000001,"tokens":35654,"seconds":301.8,"file":"claude-haiku-4-5-pi.json","dims":[0.998,1.227,1.09,1.2,1.372,1.628,2.156,3.121,4.434,6.312,3.867],"failures":[0,0]},{"name":"Claude Haiku 4.5","effort":"low","score":1.977,"harness":"pi","cost":0.49360885000000004,"tokens":42431,"seconds":341.3,"file":"haiku-4-5-low.json","dims":[1.002,1.099,1.075,1.148,1.314,1.566,2.077,3.045,4.304,6.086,3.882],"failures":[0,0]},{"name":"GLM-5.2","effort":"low","score":null,"harness":"pi","cost":0.0674758856,"tokens":19138,"seconds":600.0,"file":"glm-5-2-low.json","dims":[],"failures":[5,28]},{"name":"nvidia/nemotron-3-nano-30b-a3b","effort":"high","score":null,"harness":"pi","cost":0.05053035000000001,"tokens":58712,"seconds":600.0,"file":"nemotron-nano-pi.json","dims":[],"failures":[0,31]},{"name":"Nemotron 3 Ultra","effort":"low","score":null,"harness":"pi","cost":0.25211510000000004,"tokens":21190,"seconds":371.1,"file":"nemotron-ultra-low.json","dims":[],"failures":[1,0]}],"scenarios":{"A":{"Luna":{"valid":[33,33],"wins":[31,31],"free":0,"anchor":8.387831170040322,"speed":[8.387831170040322,8.387831170040322]},"Kimi":{"valid":[20,20],"wins":[19,19],"free":0,"anchor":5.647270196621858,"speed":[5.647270196621858,5.647270196621858]},"GLM":{"valid":[12,12],"wins":[7,7],"free":0,"anchor":2.1759064652115687,"speed":[2.1759064652115687,2.1759064652115687]}},"U":{"Luna":{"valid":[33,33],"wins":[31,31],"free":0,"anchor":8.387831170040322,"speed":[8.387831170040322,8.387831170040322]},"Kimi":{"valid":[20,27],"wins":[19,26],"free":7,"anchor":5.647270196621858,"speed":[3.5631866068226667,35.63186606822667]},"GLM":{"valid":[12,35],"wins":[7,30],"free":23,"anchor":2.1759064652115687,"speed":[0.47917854606790544,925.1489306228835]}},"H":{"Luna":{"valid":[33,33],"wins":[31,31],"free":0,"anchor":8.387831170040322,"speed":[8.387831170040322,8.387831170040322]},"Kimi":{"valid":[20,28],"wins":[19,27],"free":8,"anchor":5.647270196621858,"speed":[3.336315696458333,46.3579562803523]},"GLM":{"valid":[12,35],"wins":[7,30],"free":23,"anchor":2.1759064652115687,"speed":[0.47917854606790544,925.1489306228835]}},"T":{"Luna":{"valid":[33,33],"wins":[31,31],"free":0,"anchor":8.387831170040322,"speed":[8.387831170040322,8.387831170040322]},"Kimi":{"valid":[20,34],"wins":[19,33],"free":14,"anchor":5.647270196621858,"speed":[2.2482187593282204,224.8218759328221]},"GLM":{"valid":[12,35],"wins":[7,30],"free":23,"anchor":2.1759064652115687,"speed":[0.47917854606790544,925.1489306228835]}}}};
+const $=id=>document.getElementById(id),root="https://github.com/aplesner/AgenticOptimisation/blob/46f8c39b7ecb722928b03c5f774051991beaf628/docs/";
+$("manifest").href=root+"data/publication-manifest.json";$("blog").href=root+"blog.md";
+let art='<g transform="translate(163 105) rotate(-32)" fill="none" stroke="#cbc7eb"><circle r="94"/>';
+for(let i=-3;i<=3;i++)art+='<ellipse cy="'+i*22+'" rx="'+Math.sqrt(94**2-(i*22)**2)+'" ry="13"/>';
+for(let x of [22,52,79])art+='<ellipse rx="'+x+'" ry="94"/>';
+art+='</g><path d="M37 180L285 33l-19 1m19-1-11 17" stroke="#5845ce" stroke-width="2" fill="none"/>';
+for(let i=0;i<195;i++){
+ const a=i*2.39996,r=6+75*(i/195)**1.35;
+ art+='<circle cx="'+(210+r*Math.cos(a))+'" cy="'+(77+.74*r*Math.sin(a))+'" r="'+(i%8?1.9:3.3)+'" fill="'+(i%8?'#533ed4':'#139673')+'"/>';
+}
+$("art").innerHTML=art;
+const dims=[2,3,8,16,32,64,128,256,512,1024,2048];
+const fmt=(x,f)=>x==null?'—':f(x),money=x=>fmt(x,v=>'$'+v.toFixed(3)),tok=x=>fmt(x,v=>v.toLocaleString('en-US')),sec=x=>fmt(x,v=>Math.round(v)+'s');
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let sort='score',dir=-1,expanded=null;
+rows.forEach((r,i)=>r.rank=r.score?i+1:null);
+function render(){
+ let list=rows.filter(r=>r.name.toLowerCase().includes($('search').value.toLowerCase().trim())&&(!$('effort').value||r.effort===$('effort').value)&&(!$('status').value||(r.score?'Passed':'Failed')===$('status').value));
+ list.sort((a,b)=>a[sort]==null?Number(b[sort]!=null):b[sort]==null?-1:dir*(sort==='name'?a.name.localeCompare(b.name):a[sort]-b[sort]));
+ $('count').textContent=list.length+' of 27';
+ $('results').innerHTML=list.map(r=>{
+ const open=expanded===r.file, bar=r.score?'<span class="track"><i style="width:'+100*r.score/11.415+'%"></i></span><b class="speed">'+r.score.toFixed(3)+'×</b>':'<b class="fail">Failed</b>';
+ let line='<tr class="row '+(open?'open':'')+'" data-key="'+esc(r.file)+'"><td>'+(r.rank??'—')+'</td><td><button data-effort="'+esc(r.effort)+'" aria-expanded="'+open+'"><span class="plus">'+(open?'−':'+')+'</span>'+esc(r.name)+'</button></td><td><span class="tag">'+esc(r.effort)+'</span></td><td>'+bar+'</td><td>'+money(r.cost)+'</td><td>'+tok(r.tokens)+'</td><td>'+sec(r.seconds)+'</td></tr>';
+ if(open)line+='<tr class="detail"><td colspan="7"><p>Harness · '+esc(r.harness)+' &nbsp; / &nbsp; '+money(r.cost)+' · '+tok(r.tokens)+' output tokens · '+sec(r.seconds)+'</p>'+(r.score?'<b>Speedup by dimension</b><div class="grid">'+r.dims.map((n,i)=>'<div><small>d = '+dims[i]+'</small>'+n.toFixed(2)+'×</div>').join('')+'</div>':'<p>Failed checks · '+r.failures[0]+' interface, '+r.failures[1]+' distribution</p>')+'<a href="'+root+'data/cluster-results/'+encodeURIComponent(r.file)+'">Archived record ↗</a></td></tr>';
+ return line;
+ }).join('')||'<tr><td colspan="7">No matching submissions. Try another filter.</td></tr>';
+ const csv=[['Rank','Model','Effort','Status','Speedup','USD','Output tokens','Seconds',...dims.map(d=>'d'+d)],...list.map(r=>[r.rank,r.name,r.effort,r.score?'Passed':'Failed',r.score,r.cost,r.tokens,r.seconds,...(r.score?r.dims:dims.map(()=>null))])];
+ $('download').href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv.map(row=>row.map(x=>'"'+String(x??'').replaceAll('"','""')+'"').join(',')).join('\r\n'));
+}
+$('results').onclick=e=>{let tr=e.target.closest('tr.row');if(!tr)return;let key=tr.dataset.key;expanded=expanded===key?null:key;render();[...document.querySelectorAll('tr.row')].find(x=>x.dataset.key===key).querySelector('button').focus({preventScroll:true})};
+for(let id of ['search','effort','status'])$(id).oninput=render;
+const sorts=document.querySelectorAll('[data-sort]');
+sorts.forEach(b=>b.onclick=()=>{let k=b.dataset.sort;dir=k===sort?-dir:k==='score'?-1:1;sort=k;sorts.forEach(el=>{el.textContent=el.textContent.slice(0,-1)+(el===b?(dir===1?'↑':'↓'):'↕')});render()});
+function range(a,format=String){return [...new Set(a.map(format))].join('–')}
+function scenario(){
+ let s=$('scenario').value;
+ $('ranges').innerHTML=['GLM','Kimi','Luna'].map(name=>{let r=scenarios[s][name];return '<tr><td>'+({'GLM':'GLM-5.2','Kimi':'Kimi K3','Luna':'GPT-5.6 Luna'}[name])+'</td><td>'+r.free+'</td><td>'+range(r.valid)+'</td><td>'+range(r.wins)+'</td><td>'+range(r.speed,x=>x.toFixed(3))+'×</td></tr>'}).join('');
+ $('finding').textContent=s==='A'?'A fixed fallback assumption':s==='T'?'The timeout assumption matters':'No guaranteed dominance';
+ $('interpretation').textContent=s==='A'?'This scenario assumes all missing attempts delivered stock performance. File absence alone cannot establish that.':s==='T'?'If all six timeout reports could conceal valid submissions, Kimi could overtake Luna with 13 valid fills, including at least 12 wins. Matching Luna’s speed requires about 2.901× across those fills. GLM can reach only 30 wins.':'Neither challenger can match Luna’s 31 wins with the six reported timeouts fixed. Luna can still lose on speed. Either Kimi or GLM can dominate the other under different completions.';
+}
+function navigate(){let v=['wide','methods'].includes(location.hash.slice(1))?location.hash.slice(1):'sampler';document.querySelectorAll('nav button').forEach(b=>{let active=b.dataset.view===v;$(b.dataset.view).hidden=!active;b.setAttribute('aria-pressed',active)})}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{history.replaceState(null,'','#'+b.dataset.view);navigate()});
+$('scenario').onchange=scenario;render();scenario();navigate();
+</script></body></html>
